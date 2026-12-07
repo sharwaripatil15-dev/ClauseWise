@@ -1,0 +1,166 @@
+const Document = require("../models/Document");
+const ChatMessage = require("../models/ChatMessage");
+const {
+  analyzeDocument,
+  generateFlashcards,
+  simulateScenario,
+  generateCounterOffer,
+} = require("../services/aiService");
+
+// POST /api/documents
+const createDocument = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No file uploaded" });
+    }
+
+    const fileName = req.file.originalname;
+    const fileType = req.file.mimetype.includes("pdf") ? "pdf"
+      : req.file.mimetype.includes("image") ? "image" : "docx";
+
+    const document = await Document.create({
+      userId: req.user._id,
+      fileName,
+      fileType,
+      status: "processing",
+    });
+
+    const analysisResult = await analyzeDocument(
+      req.file.buffer,
+      fileType,
+      fileName,
+      document._id.toString(),
+      req.body.persona
+    );
+    const flashcardsResult = await generateFlashcards(analysisResult);
+
+    document.analysisResult = { ...analysisResult, ...flashcardsResult };
+    document.status = "analyzed";
+    await document.save();
+
+    res.status(201).json({ success: true, document });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getDocuments = async (req, res, next) => {
+  try {
+    const documents = await Document.find({ userId: req.user._id })
+      .select("fileName status createdAt fileType")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({ success: true, documents });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getDocumentById = async (req, res, next) => {
+  try {
+    const document = await Document.findById(req.params.id);
+
+    if (!document) {
+      return res.status(404).json({ success: false, message: "Document not found" });
+    }
+
+    if (document.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Not authorized to view this document" });
+    }
+
+    res.status(200).json({ success: true, document });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// DELETE /api/documents/:id
+const deleteDocument = async (req, res, next) => {
+  try {
+    const document = await Document.findById(req.params.id);
+
+    if (!document) {
+      return res.status(404).json({ success: false, message: "Document not found" });
+    }
+
+    if (document.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Not authorized to delete this document" });
+    }
+
+    await document.deleteOne();
+    await ChatMessage.deleteMany({ documentId: document._id });
+
+    res.status(200).json({ success: true, message: "Document deleted" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/documents/:id/scenario
+const simulateDocumentScenario = async (req, res, next) => {
+  try {
+    const document = await Document.findById(req.params.id);
+
+    if (!document) {
+      return res.status(404).json({ success: false, message: "Document not found" });
+    }
+
+    if (document.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Not authorized to access this document" });
+    }
+
+    const { question } = req.body;
+    if (!question) {
+      return res.status(400).json({ success: false, message: "Scenario question is required" });
+    }
+
+    const simulation = await simulateScenario(
+      document.analysisResult,
+      question,
+      document._id.toString()
+    );
+
+    res.status(200).json({ success: true, simulation });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/documents/:id/counter-offer
+const generateClauseCounterOffer = async (req, res, next) => {
+  try {
+    const document = await Document.findById(req.params.id);
+
+    if (!document) {
+      return res.status(404).json({ success: false, message: "Document not found" });
+    }
+
+    if (document.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Not authorized to access this document" });
+    }
+
+    const { clause, tone } = req.body;
+    if (!clause) {
+      return res.status(400).json({ success: false, message: "Clause data is required" });
+    }
+
+    const counterOffer = await generateCounterOffer(
+      clause,
+      tone || "collaborative",
+      document.analysisResult
+    );
+
+    res.status(200).json({ success: true, counterOffer });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = {
+  createDocument,
+  getDocuments,
+  getDocumentById,
+  deleteDocument,
+  simulateDocumentScenario,
+  generateClauseCounterOffer,
+};

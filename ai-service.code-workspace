@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": "clausewise/ai-service"
+		},
+		{
+			"path": "clausewise/backend"
+		},
+		{
+			"path": "clausewise/frontend"
+		}
+	]
+}
