@@ -84,6 +84,13 @@ export const createDocument = async (file, persona = "") => {
   return newDoc;
 };
 
+export const createDocumentFromText = async (fileName, rawText, persona = "") => {
+  const safeName = fileName?.trim() || `Pasted_Contract_${Date.now()}.txt`;
+  const textBlob = new Blob([rawText], { type: "text/plain" });
+  const file = new File([textBlob], safeName, { type: "text/plain" });
+  return createDocument(file, persona);
+};
+
 export const getDocuments = async () => {
   try {
     const res = await axiosInstance.get("/documents");
@@ -201,16 +208,22 @@ export const rescoreDocument = async (id, clauses = [], mitigatedIndices = [], p
   );
   const highCount = adjusted.filter((c) => c.riskLevel === "High").length;
   const medCount = adjusted.filter((c) => c.riskLevel === "Medium").length;
-  const overall = Math.min(Math.max(22 + highCount * 16 + medCount * 7, 20), 92);
+  let personaOffset = 0;
+  if (persona === "Student" || persona === "Tenant") personaOffset = 4;
+  else if (persona === "Parent" || persona === "Senior Citizen") personaOffset = 3;
+  else if (persona === "Investor") personaOffset = -3;
+
+  const baseOverall = 22 + highCount * 16 + medCount * 7 + personaOffset;
+  const overall = Math.min(Math.max(baseOverall, 20), 94);
 
   return {
     riskScore: {
       overall,
       dimensions: [
-        { label: "Financial Risk", score: Math.min(overall + 4, 95) },
-        { label: "Termination Risk", score: Math.max(overall - 4, 20) },
-        { label: "Privacy Risk", score: Math.max(overall - 12, 20) },
-        { label: "Liability Risk", score: Math.min(overall + 6, 95) },
+        { label: "Financial Risk", score: Math.min(Math.max(overall + (persona === "Student" || persona === "Tenant" ? 8 : 4), 20), 95) },
+        { label: "Termination Risk", score: Math.min(Math.max(overall - 4, 20), 95) },
+        { label: "Privacy Risk", score: Math.min(Math.max(overall + (persona === "Parent" ? 10 : -10), 20), 95) },
+        { label: "Liability Risk", score: Math.min(Math.max(overall + (persona === "Employee" || persona === "Small Business Owner" ? 9 : 5), 20), 95) },
       ],
     },
     compoundRisks: [],

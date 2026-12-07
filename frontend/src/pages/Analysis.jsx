@@ -8,6 +8,7 @@ import ScenarioSimulator from "../components/ScenarioSimulator";
 import NegotiationModal from "../components/NegotiationModal";
 import KnowledgeGraph from "../components/KnowledgeGraph";
 import AuditReportModal from "../components/AuditReportModal";
+import RiskRadarChart from "../components/RiskRadarChart";
 import { riskBadgeClasses, riskDotColor, scoreBarColor, scoreTextColor } from "../utils/riskColors";
 
 const dimensionMeaning = {
@@ -61,6 +62,7 @@ const Analysis = () => {
   const [mitigatedIndices, setMitigatedIndices] = useState([]);
   const [simulatedScore, setSimulatedScore] = useState(null);
   const [rescoring, setRescoring] = useState(false);
+  const [activePersona, setActivePersona] = useState(null);
 
   const openNegotiation = (clause) => {
     setSelectedClauseToNegotiate(clause);
@@ -73,31 +75,45 @@ const Analysis = () => {
         setDoc(loadedDoc);
         setMitigatedIndices([]);
         setSimulatedScore(null);
+        setActivePersona(null);
       })
       .catch((err) => console.error("Error loading document:", err))
       .finally(() => setLoading(false));
   }, [id]);
 
-  const toggleClauseMitigation = async (clauseIdx) => {
-    const next = mitigatedIndices.includes(clauseIdx)
-      ? mitigatedIndices.filter((i) => i !== clauseIdx)
-      : [...mitigatedIndices, clauseIdx];
-    setMitigatedIndices(next);
-    if (next.length === 0) {
+  const runRescore = async (nextMitigated, nextPersona) => {
+    const effectivePersona = nextPersona !== undefined ? nextPersona : (activePersona ?? (doc?.analysisResult?.persona || ""));
+    if (nextMitigated.length === 0 && !effectivePersona && nextPersona === undefined) {
       setSimulatedScore(null);
       return;
     }
     setRescoring(true);
     try {
       const clausesList = doc?.analysisResult?.clauses || [];
-      const persona = doc?.analysisResult?.persona || "";
-      const res = await rescoreDocument(id, clausesList, next, persona);
+      const res = await rescoreDocument(id, clausesList, nextMitigated, effectivePersona);
       setSimulatedScore(res?.riskScore || null);
     } catch (err) {
       console.error("Rescore error:", err);
     } finally {
       setRescoring(false);
     }
+  };
+
+  const toggleClauseMitigation = async (clauseIdx) => {
+    const next = mitigatedIndices.includes(clauseIdx)
+      ? mitigatedIndices.filter((i) => i !== clauseIdx)
+      : [...mitigatedIndices, clauseIdx];
+    setMitigatedIndices(next);
+    if (next.length === 0 && activePersona === null) {
+      setSimulatedScore(null);
+      return;
+    }
+    await runRescore(next, activePersona ?? undefined);
+  };
+
+  const handleLivePersonaChange = async (newPersona) => {
+    setActivePersona(newPersona);
+    await runRescore(mitigatedIndices, newPersona);
   };
 
   const handleTabChange = (tab) => {
@@ -174,7 +190,37 @@ const Analysis = () => {
           <span>Back to Contracts</span>
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Live Persona Switcher for Presentation Demo */}
+          <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">View as:</span>
+            <select
+              value={activePersona !== null ? activePersona : (result.persona || "")}
+              onChange={(e) => handleLivePersonaChange(e.target.value)}
+              className="bg-transparent text-amber-400 text-xs font-bold outline-none cursor-pointer"
+            >
+              <option value="" className="bg-slate-900 text-white">Balanced</option>
+              <option value="Tenant" className="bg-slate-900 text-white">Tenant</option>
+              <option value="Employee" className="bg-slate-900 text-white">Employee</option>
+              <option value="Student" className="bg-slate-900 text-white">Student</option>
+              <option value="Freelancer" className="bg-slate-900 text-white">Freelancer</option>
+              <option value="Small Business Owner" className="bg-slate-900 text-white">SMB Owner</option>
+              <option value="Investor" className="bg-slate-900 text-white">Investor</option>
+              <option value="Parent" className="bg-slate-900 text-white">Parent</option>
+              <option value="Senior Citizen" className="bg-slate-900 text-white">Senior Citizen</option>
+            </select>
+          </div>
+
+          <Link
+            to={`/compare?docA=${id}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 text-xs font-medium transition"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+            </svg>
+            <span>Compare</span>
+          </Link>
+
           <button
             onClick={() => window.print()}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white text-xs font-medium transition"
@@ -413,19 +459,25 @@ const Analysis = () => {
               </div>
             </div>
 
-            {/* Multi-Dimensional Risk Matrix */}
+            {/* Multi-Dimensional Risk Matrix + Radar Chart */}
             <div>
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h3 className="text-white font-bold text-base tracking-tight">Multi-Dimensional Risk Matrix</h3>
                   <p className="text-slate-400 text-xs mt-0.5">
-                    Deconstructed across four critical legal vulnerability categories.
+                    Deconstructed across critical MCISF legal vulnerability categories.
                   </p>
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {activeRiskScore.dimensions?.map((d, i) => {
+              <div className="grid lg:grid-cols-3 gap-5 items-stretch">
+                <RiskRadarChart
+                  dimensions={activeRiskScore.dimensions || []}
+                  baselineDimensions={mitigatedIndices.length > 0 ? result.riskScore?.dimensions : null}
+                />
+
+                <div className="lg:col-span-2 grid sm:grid-cols-2 gap-4">
+                  {activeRiskScore.dimensions?.map((d, i) => {
                   const score = d.score || 0;
                   const severity = score >= 65 ? "High" : score >= 40 ? "Moderate" : "Low";
 
@@ -474,6 +526,7 @@ const Analysis = () => {
                     </div>
                   );
                 })}
+                </div>
               </div>
             </div>
 

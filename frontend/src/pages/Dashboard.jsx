@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { createDocument, getDocuments, deleteDocument } from "../api/documents.api";
+import { createDocument, createDocumentFromText, getDocuments, deleteDocument } from "../api/documents.api";
 import AppLayout from "../components/AppLayout";
 import { riskBadgeClasses, riskDotColor } from "../utils/riskColors";
+import { SAMPLE_CONTRACTS } from "../utils/sampleContracts";
 
 const Dashboard = () => {
   const { user, profile } = useAuth();
@@ -92,6 +93,24 @@ const Dashboard = () => {
     setDragActive(false);
     if (e.dataTransfer.files?.[0]) {
       handleFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const handleSampleLaunch = async (sample) => {
+    setError("");
+    setAnalyzingStage(0);
+    try {
+      setAnalyzing(true);
+      const doc = await createDocumentFromText(
+        sample.fileName,
+        sample.text,
+        selectedPersona || sample.persona
+      );
+      navigate(`/documents/${doc._id}`);
+    } catch (err) {
+      console.error(err);
+      setError("Could not analyze sample contract.");
+      setAnalyzing(false);
     }
   };
 
@@ -316,6 +335,36 @@ const Dashboard = () => {
                 <span className="text-[11px] font-medium text-amber-400/90 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
                   Max 25MB
                 </span>
+              </div>
+
+              {/* 1-Click Instant Demo Contracts */}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-5 pt-4 border-t border-slate-800/70 w-full max-w-2xl"
+              >
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block mb-2">
+                  Instant Live Demo — Test with 1 Click
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {SAMPLE_CONTRACTS.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => handleSampleLaunch(sample)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-amber-500/15 border border-slate-700/80 hover:border-amber-500/40 text-xs font-semibold text-slate-200 hover:text-amber-300 transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="text-amber-400">⚡</span>
+                      <span>{sample.label}</span>
+                      <span className="text-[10px] text-slate-500 hidden sm:inline">({sample.tag})</span>
+                    </button>
+                  ))}
+                  <Link
+                    to="/upload?mode=paste"
+                    className="px-3 py-1.5 rounded-xl bg-slate-900/60 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-400 hover:text-white transition"
+                  >
+                    + Paste Contract Text
+                  </Link>
+                </div>
               </div>
 
               {error && (

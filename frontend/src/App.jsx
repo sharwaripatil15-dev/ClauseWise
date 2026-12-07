@@ -8,6 +8,7 @@ import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Analysis from "./pages/Analysis";
 import Settings from "./pages/Settings";
+import Compare from "./pages/Compare";
 
 function App() {
   return (
@@ -51,6 +52,15 @@ function App() {
             element={
               <ProtectedRoute>
                 <Settings />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/compare"
+            element={
+              <ProtectedRoute>
+                <Compare />
               </ProtectedRoute>
             }
           />

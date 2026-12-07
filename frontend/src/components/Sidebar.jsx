@@ -108,6 +108,23 @@ const Sidebar = ({ open, onToggle }) => {
           </NavLink>
 
           <NavLink
+            to="/compare"
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-200 ${
+                isActive
+                  ? "bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-transparent text-amber-400 border-l-2 border-amber-400 font-semibold"
+                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60"
+              }`
+            }
+          >
+            <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+            </svg>
+            <span>Compare Contracts</span>
+          </NavLink>
+
+          <NavLink
             to="/settings"
             onClick={() => setMobileOpen(false)}
             className={({ isActive }) =>

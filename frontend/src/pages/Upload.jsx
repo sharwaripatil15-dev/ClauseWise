@@ -1,8 +1,9 @@
 import { useState, useRef } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { createDocument } from "../api/documents.api";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
+import { createDocument, createDocumentFromText } from "../api/documents.api";
 import { useAuth } from "../context/AuthContext";
 import AppLayout from "../components/AppLayout";
+import { SAMPLE_CONTRACTS } from "../utils/sampleContracts";
 
 const PERSONA_OPTIONS = [
   "", "Tenant", "Employee", "Student", "Freelancer",
@@ -11,7 +12,11 @@ const PERSONA_OPTIONS = [
 
 const Upload = () => {
   const { profile } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState(searchParams.get("mode") === "paste" ? "paste" : "file");
   const [file, setFile] = useState(null);
+  const [pastedTitle, setPastedTitle] = useState("");
+  const [pastedText, setPastedText] = useState("");
   const [personaOverride, setPersonaOverride] = useState(null);
   const persona = personaOverride !== null ? personaOverride : (profile?.persona || "");
   const [dragActive, setDragActive] = useState(false);
@@ -59,12 +64,19 @@ const Upload = () => {
   };
 
   const handleUpload = async () => {
-    if (!file) return;
+    if (mode === "file" && !file) return;
+    if (mode === "paste" && pastedText.trim().length < 40) {
+      setError("Please paste at least 40 characters of contract text to analyze.");
+      return;
+    }
     setError("");
 
     try {
       setAnalyzing(true);
-      const document = await createDocument(file, persona);
+      const document =
+        mode === "paste"
+          ? await createDocumentFromText(pastedTitle || "Pasted_Contract.txt", pastedText, persona)
+          : await createDocument(file, persona);
       navigate(`/documents/${document._id}`);
     } catch (err) {
       console.error(err);
@@ -96,59 +108,131 @@ const Upload = () => {
 
         {!analyzing ? (
           <div className="space-y-6">
-            <div
-              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-              onClick={() => inputRef.current?.click()}
-              className={`border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all duration-300 relative overflow-hidden ${
-                dragActive
-                  ? "border-amber-400 bg-amber-500/10 shadow-2xl shadow-amber-500/15 scale-[1.01]"
-                  : "border-slate-800 bg-slate-900/50 hover:bg-slate-900/80 hover:border-amber-500/40"
-              }`}
-            >
-              <input
-                ref={inputRef}
-                type="file"
-                accept=".pdf,.docx,.png,.jpg,.jpeg"
-                className="hidden"
-                onChange={(e) => handleFile(e.target.files?.[0])}
-              />
-
-              <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-4 shadow-lg shadow-amber-500/10">
-                <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
+            {/* Mode Switcher */}
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="inline-flex bg-slate-900 border border-slate-800 rounded-xl p-1">
+                <button
+                  type="button"
+                  onClick={() => { setMode("file"); setError(""); }}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    mode === "file" ? "bg-amber-500 text-slate-950 font-bold" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Upload File (PDF / DOCX / Image)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setMode("paste"); setError(""); }}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    mode === "paste" ? "bg-amber-500 text-slate-950 font-bold" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Paste Contract Text
+                </button>
               </div>
 
-              {file ? (
-                <div className="p-4 rounded-xl bg-slate-900 border border-amber-500/30 inline-flex items-center gap-3">
-                  <svg className="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                  <span className="text-white font-bold text-sm">{file.name}</span>
-                  <span className="text-xs text-slate-500">({(file.size / 1024 / 1024).toFixed(2)} MB)</span>
-                </div>
-              ) : (
-                <>
-                  <h3 className="text-white font-bold text-lg">Click to browse or drop your contract</h3>
-                  <p className="text-slate-400 text-xs sm:text-sm mt-1">
-                    Accepts PDF, Microsoft Word (.DOCX), and scanned images (PNG/JPG)
-                  </p>
-                  <div className="flex items-center justify-center gap-2 mt-4">
-                    <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
-                      Standard Contracts
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
-                      Rental Leases
-                    </span>
-                    <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
-                      NDAs & Policies
-                    </span>
-                  </div>
-                </>
-              )}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {SAMPLE_CONTRACTS.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setMode("paste");
+                      setPastedTitle(s.fileName);
+                      setPastedText(s.text);
+                      setPersonaOverride(s.persona);
+                      setError("");
+                    }}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 border border-slate-800 hover:border-amber-500/40 transition"
+                  >
+                    ⚡ {s.label}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {mode === "file" ? (
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                onClick={() => inputRef.current?.click()}
+                className={`border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all duration-300 relative overflow-hidden ${
+                  dragActive
+                    ? "border-amber-400 bg-amber-500/10 shadow-2xl shadow-amber-500/15 scale-[1.01]"
+                    : "border-slate-800 bg-slate-900/50 hover:bg-slate-900/80 hover:border-amber-500/40"
+                }`}
+              >
+                <input
+                  ref={inputRef}
+                  type="file"
+                  accept=".pdf,.docx,.png,.jpg,.jpeg,.txt"
+                  className="hidden"
+                  onChange={(e) => handleFile(e.target.files?.[0])}
+                />
+
+                <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-4 shadow-lg shadow-amber-500/10">
+                  <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                  </svg>
+                </div>
+
+                {file ? (
+                  <div className="p-4 rounded-xl bg-slate-900 border border-amber-500/30 inline-flex items-center gap-3">
+                    <svg className="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    <span className="text-white font-bold text-sm">{file.name}</span>
+                    <span className="text-xs text-slate-500">({(file.size / 1024 / 1024).toFixed(2)} MB)</span>
+                  </div>
+                ) : (
+                  <>
+                    <h3 className="text-white font-bold text-lg">Click to browse or drop your contract</h3>
+                    <p className="text-slate-400 text-xs sm:text-sm mt-1">
+                      Accepts PDF, Microsoft Word (.DOCX), and scanned images (PNG/JPG)
+                    </p>
+                    <div className="flex items-center justify-center gap-2 mt-4">
+                      <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
+                        Standard Contracts
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
+                        Rental Leases
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-400 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
+                        NDAs & Policies
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="glass-panel rounded-3xl p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wide">
+                    Document Name
+                  </label>
+                  <input
+                    type="text"
+                    value={pastedTitle}
+                    onChange={(e) => setPastedTitle(e.target.value)}
+                    placeholder="e.g. Startup_Employment_Offer.txt"
+                    className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wide">
+                    Contract / Terms Text
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={pastedText}
+                    onChange={(e) => setPastedText(e.target.value)}
+                    placeholder="Paste clauses, rental agreement text, job offer, or Terms of Service here..."
+                    className="w-full bg-slate-950/80 border border-slate-800 rounded-xl p-4 text-xs sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-400 font-mono leading-relaxed"
+                  />
+                </div>
+              </div>
+            )}
 
             {error && (
               <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs font-medium">
@@ -176,7 +260,7 @@ const Upload = () => {
 
             <button
               onClick={handleUpload}
-              disabled={!file}
+              disabled={mode === "file" ? !file : pastedText.trim().length < 40}
               className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-3.5 rounded-xl shadow-lg shadow-amber-500/20 hover:shadow-amber-500/35 transition duration-200 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
             >
               Analyze Contract with AI Engine
