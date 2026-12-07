@@ -39,10 +39,15 @@ class LLMClient:
             return templates.scenario_answer(event, day_count, matched_clauses)
         return templates.scenario_answer(event, day_count, matched_clauses)
 
-    def answer_question(self, question: str, clauses: list) -> str:
+    def answer_question(self, question: str, clauses: list, history: list = None, persona: str = None) -> str:
         if self.provider == "stub":
-            return templates.chat_fallback_answer(question, clauses)
-        return templates.chat_fallback_answer(question, clauses)
+            return templates.chat_fallback_answer(question, clauses, history=history, persona=persona)
+        return templates.chat_fallback_answer(question, clauses, history=history, persona=persona)
+
+    def generate_counter_offer(self, clause: dict, tone: str = "collaborative", document_context: dict = None) -> dict:
+        if self.provider == "stub":
+            return templates.counter_offer_for(clause, tone)
+        return templates.counter_offer_for(clause, tone)
 
 
 llm_client = LLMClient()

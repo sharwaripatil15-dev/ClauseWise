@@ -5,6 +5,8 @@ const {
   generateFlashcards,
   simulateScenario,
   generateCounterOffer,
+  rescoreDocument: rescoreViaAi,
+  deleteDocumentGraph,
 } = require("../services/aiService");
 
 // POST /api/documents
@@ -17,6 +19,7 @@ const createDocument = async (req, res, next) => {
     const fileName = req.file.originalname;
     const fileType = req.file.mimetype.includes("pdf") ? "pdf"
       : req.file.mimetype.includes("image") ? "image" : "docx";
+    const persona = req.body.persona || req.user.persona || undefined;
 
     const document = await Document.create({
       userId: req.user._id,
@@ -30,7 +33,7 @@ const createDocument = async (req, res, next) => {
       fileType,
       fileName,
       document._id.toString(),
-      req.body.persona
+      persona
     );
     const flashcardsResult = await generateFlashcards(analysisResult);
 
@@ -47,7 +50,7 @@ const createDocument = async (req, res, next) => {
 const getDocuments = async (req, res, next) => {
   try {
     const documents = await Document.find({ userId: req.user._id })
-      .select("fileName status createdAt fileType")
+      .select("fileName status createdAt fileType analysisResult.riskScore.overall analysisResult.documentType analysisResult.summary")
       .sort({ createdAt: -1 });
 
     res.status(200).json({ success: true, documents });
@@ -89,6 +92,7 @@ const deleteDocument = async (req, res, next) => {
 
     await document.deleteOne();
     await ChatMessage.deleteMany({ documentId: document._id });
+    await deleteDocumentGraph(document._id.toString());
 
     res.status(200).json({ success: true, message: "Document deleted" });
   } catch (err) {
@@ -109,7 +113,7 @@ const simulateDocumentScenario = async (req, res, next) => {
       return res.status(403).json({ success: false, message: "Not authorized to access this document" });
     }
 
-    const { question } = req.body;
+    const { question, persona } = req.body;
     if (!question) {
       return res.status(400).json({ success: false, message: "Scenario question is required" });
     }
@@ -117,7 +121,8 @@ const simulateDocumentScenario = async (req, res, next) => {
     const simulation = await simulateScenario(
       document.analysisResult,
       question,
-      document._id.toString()
+      document._id.toString(),
+      persona || req.user.persona
     );
 
     res.status(200).json({ success: true, simulation });
@@ -156,6 +161,34 @@ const generateClauseCounterOffer = async (req, res, next) => {
   }
 };
 
+// POST /api/documents/:id/rescore
+const rescoreDocument = async (req, res, next) => {
+  try {
+    const document = await Document.findById(req.params.id);
+
+    if (!document) {
+      return res.status(404).json({ success: false, message: "Document not found" });
+    }
+
+    if (document.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: "Not authorized to access this document" });
+    }
+
+    const { mitigatedIndices = [], persona } = req.body;
+    const clauses = document.analysisResult?.clauses || [];
+    const result = await rescoreViaAi(
+      document._id.toString(),
+      clauses,
+      mitigatedIndices,
+      persona || document.analysisResult?.persona || req.user.persona
+    );
+
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   createDocument,
   getDocuments,
@@ -163,4 +196,5 @@ module.exports = {
   deleteDocument,
   simulateDocumentScenario,
   generateClauseCounterOffer,
+  rescoreDocument,
 };

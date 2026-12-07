@@ -116,31 +116,141 @@ COMPOUND_RULES = [
 
 # Persona -> which Impact dimensions they should weigh more heavily (PRIORITIZES edge)
 PERSONA_WEIGHTS = {
-    "Student": {"Financial Risk": 1.4, "Subscription": 1.3, "Consumer Flexibility": 1.2},
+    "Student": {"Financial Risk": 1.4, "Consumer Flexibility": 1.3, "Transparency": 1.2},
     "Tenant": {"Financial Risk": 1.3, "Legal Restriction": 1.3, "Time Commitment": 1.1},
-    "Employee": {"Legal Restriction": 1.3, "Time Commitment": 1.2},
+    "Employee": {"Legal Restriction": 1.3, "Time Commitment": 1.2, "Financial Risk": 1.1},
     "Parent": {"Privacy Risk": 1.5, "Security Risk": 1.3},
     "Investor": {"Consumer Flexibility": 1.4, "Transparency": 1.3, "Legal Restriction": 1.2},
-    "Freelancer": {"Financial Risk": 1.3, "Legal Restriction": 1.2},
+    "Freelancer": {"Financial Risk": 1.3, "Legal Restriction": 1.2, "Consumer Flexibility": 1.2},
     "Small Business Owner": {"Legal Restriction": 1.3, "Financial Risk": 1.2},
     "Senior Citizen": {"Transparency": 1.4, "Privacy Risk": 1.2, "Financial Risk": 1.2},
 }
 
 # Event -> which clause categories it activates (TRIGGERS edge), for scenario simulation
 EVENT_CATEGORY_MAP = {
-    "Cancel Subscription": ["Subscription Renewal", "Cancellation", "Refund"],
+    "Cancel Subscription": ["Subscription Renewal", "Cancellation", "Refund", "Termination"],
     "Request Refund": ["Refund", "Payment Terms"],
     "Miss Payment": ["Payment Terms", "Termination", "Liability"],
     "Return Product": ["Warranty", "Refund"],
-    "Terminate Employment": ["Termination", "Liability"],
-    "Claim Warranty": ["Warranty"],
+    "Terminate Early": ["Termination", "Cancellation", "Payment Terms", "Liability"],
+    "Claim Warranty": ["Warranty", "Liability"],
+    "Dispute / Breach": ["Liability", "Arbitration", "Termination"],
 }
 
 EVENT_KEYWORDS = {
-    "Cancel Subscription": ["cancel", "unsubscribe", "stop the subscription"],
-    "Request Refund": ["refund", "get my money back"],
-    "Miss Payment": ["miss a payment", "late payment", "can't pay", "don't pay"],
+    "Cancel Subscription": ["cancel", "unsubscribe", "stop the subscription", "opt out"],
+    "Request Refund": ["refund", "get my money back", "deposit back", "return deposit"],
+    "Miss Payment": ["miss a payment", "late payment", "can't pay", "don't pay", "delayed", "rent 7 days late"],
     "Return Product": ["return the product", "return it", "send it back"],
-    "Terminate Employment": ["quit", "resign", "fired", "leave the job"],
-    "Claim Warranty": ["warranty claim", "claim the warranty", "it's broken", "defective"],
+    "Terminate Early": ["quit", "resign", "fired", "leave the job", "move out", "break lease", "early", "vacate"],
+    "Claim Warranty": ["warranty claim", "claim the warranty", "it's broken", "defective", "repair", "pipe", "damage"],
+    "Dispute / Breach": ["sue", "lawsuit", "breach", "court", "arbitration", "dispute"],
 }
+
+# Expected protective provisions by document type for Missing Clause / Gap Detection
+EXPECTED_PROTECTIONS = {
+    "Rental Agreement": [
+        {
+            "title": "Security Deposit Return Timeline",
+            "keywords": ["return", "refund", "deposit", "days of vacating"],
+            "importance": "High",
+            "description": "No explicit deadline was detected for returning the security deposit after move-out.",
+            "recommendation": "Add a fixed refund window (e.g., within 21-30 days of handover) with itemized receipts for any deductions.",
+        },
+        {
+            "title": "Landlord Entry Notice Requirement",
+            "keywords": ["prior notice", "hours notice", "entry", "inspect"],
+            "importance": "Medium",
+            "description": "No clear advance notice requirement was found for landlord property inspections.",
+            "recommendation": "Require at least 24-48 hours written notice before non-emergency entry.",
+        },
+        {
+            "title": "Cure Period Before Eviction / Default",
+            "keywords": ["cure", "grace period", "written notice of default"],
+            "importance": "High",
+            "description": "No grace or cure period was found before late payment or minor breach triggers termination.",
+            "recommendation": "Include a 7-15 day written notice and cure period before eviction or penalty escalation.",
+        },
+    ],
+    "Employment Contract": [
+        {
+            "title": "Personal-Time IP Carve-Out",
+            "keywords": ["personal time", "own time", "prior inventions", "unrelated"],
+            "importance": "High",
+            "description": "No explicit carve-out protecting side projects created off-duty without company resources.",
+            "recommendation": "Exclude pre-existing inventions and off-duty work unrelated to company business.",
+        },
+        {
+            "title": "Mutual Termination Notice / Severance",
+            "keywords": ["severance", "notice period", "written notice"],
+            "importance": "Medium",
+            "description": "No clear reciprocal notice period or severance protection upon termination without cause.",
+            "recommendation": "Ensure notice obligations are mutual and define severance on termination without cause.",
+        },
+    ],
+    "Privacy Policy": [
+        {
+            "title": "Data Deletion & Retention Limit",
+            "keywords": ["delete", "deletion", "retention", "erasure", "right to be forgotten"],
+            "importance": "High",
+            "description": "No clear commitment on how long personal data is kept or how users can request deletion.",
+            "recommendation": "Verify explicit retention windows and a self-serve or email mechanism to delete your data.",
+        },
+        {
+            "title": "Breach Notification Commitment",
+            "keywords": ["data breach", "security incident", "notify you"],
+            "importance": "Medium",
+            "description": "No timeline specified for notifying users in the event of a security breach.",
+            "recommendation": "Look for a commitment to notify affected users promptly (e.g., within 72 hours) after a breach.",
+        },
+    ],
+    "Terms & Conditions": [
+        {
+            "title": "Advance Notice of Material Changes",
+            "keywords": ["advance notice", "30 days", "notify users", "email notice"],
+            "importance": "Medium",
+            "description": "No clear advance notice window before unilateral terms updates take effect.",
+            "recommendation": "Ensure at least 15-30 days advance notice before material changes apply.",
+        },
+        {
+            "title": "Liability Cap / Refund Remedy",
+            "keywords": ["pro-rata", "refund", "aggregate liability"],
+            "importance": "Medium",
+            "description": "No clear pro-rata refund or balanced remedy if service is terminated without cause.",
+            "recommendation": "Request pro-rata refund for prepaid unused periods upon provider-initiated termination.",
+        },
+    ],
+    "Loan Agreement": [
+        {
+            "title": "Prepayment / Foreclosure Without Penalty",
+            "keywords": ["prepayment", "prepay", "early repayment"],
+            "importance": "High",
+            "description": "No explicit right to prepay principal early without hidden foreclosure fees.",
+            "recommendation": "Confirm whether early repayment is allowed without penalty.",
+        },
+        {
+            "title": "Default Grace Period",
+            "keywords": ["grace period", "cure", "written notice"],
+            "importance": "High",
+            "description": "No explicit grace period before late payment triggers default interest acceleration.",
+            "recommendation": "Add a written notice and 10-15 day cure window before acceleration.",
+        },
+    ],
+}
+
+DEFAULT_EXPECTED_PROTECTIONS = [
+    {
+        "title": "Written Notice & Cure Period",
+        "keywords": ["cure", "written notice", "days notice"],
+        "importance": "High",
+        "description": "No clear cure period was detected allowing you to fix an alleged breach before penalties apply.",
+        "recommendation": "Add a 15-day written notice and cure period prior to termination or penalty fees.",
+    },
+    {
+        "title": "Mutual Liability Cap",
+        "keywords": ["liability cap", "exceed the", "aggregate liability", "direct damages"],
+        "importance": "Medium",
+        "description": "No explicit cap on aggregate financial liability was detected.",
+        "recommendation": "Cap liability to fees paid in the preceding 12 months and exclude indirect damages.",
+    },
+]

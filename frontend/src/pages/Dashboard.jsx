@@ -18,6 +18,8 @@ const Dashboard = () => {
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterRisk, setFilterRisk] = useState("all");
+  const [personaOverride, setPersonaOverride] = useState(null);
+  const selectedPersona = personaOverride !== null ? personaOverride : (profile?.persona || "");
   const inputRef = useRef(null);
 
   useEffect(() => {
@@ -76,7 +78,7 @@ const Dashboard = () => {
     setAnalyzingStage(0);
     try {
       setAnalyzing(true);
-      const document = await createDocument(selected);
+      const document = await createDocument(selected, selectedPersona);
       navigate(`/documents/${document._id}`);
     } catch (err) {
       console.error(err);
@@ -179,15 +181,35 @@ const Dashboard = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => inputRef.current?.click()}
-          className="self-start sm:self-center inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/20 hover:shadow-amber-500/35 transition-all duration-200 group"
-        >
-          <svg className="w-4 h-4 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          <span>Upload Contract</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-center">
+          <select
+            value={selectedPersona}
+            onChange={(e) => setPersonaOverride(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            title="Select signing persona for risk weighting"
+            className="bg-slate-900 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none focus:border-amber-400"
+          >
+            <option value="">Persona: Balanced</option>
+            <option value="Tenant">Persona: Tenant</option>
+            <option value="Employee">Persona: Employee</option>
+            <option value="Student">Persona: Student</option>
+            <option value="Freelancer">Persona: Freelancer</option>
+            <option value="Small Business Owner">Persona: SMB Owner</option>
+            <option value="Investor">Persona: Investor</option>
+            <option value="Parent">Persona: Parent</option>
+            <option value="Senior Citizen">Persona: Senior</option>
+          </select>
+
+          <button
+            onClick={() => inputRef.current?.click()}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/20 hover:shadow-amber-500/35 transition-all duration-200 group"
+          >
+            <svg className="w-4 h-4 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Upload Contract</span>
+          </button>
+        </div>
       </div>
 
       {/* Dynamic Statistics Metric Cards */}

@@ -30,6 +30,12 @@ const sendMessage = async (req, res, next) => {
       return res.status(403).json({ success: false, message: "Not authorized" });
     }
 
+    const recentHistory = await ChatMessage.find({ documentId: document._id })
+      .sort({ createdAt: -1 })
+      .limit(8)
+      .lean();
+    recentHistory.reverse();
+
     await ChatMessage.create({
       documentId: document._id,
       userId: req.user._id,
@@ -44,7 +50,8 @@ const sendMessage = async (req, res, next) => {
       documentId: document._id.toString(),
     };
 
-    const aiResponse = await askQuestion(documentContext, message, req.body.persona);
+    const persona = req.body.persona || document.analysisResult?.persona || req.user.persona;
+    const aiResponse = await askQuestion(documentContext, message, persona, recentHistory);
 
     const assistantMsg = await ChatMessage.create({
       documentId: document._id,

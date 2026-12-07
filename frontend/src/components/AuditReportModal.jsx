@@ -22,6 +22,8 @@ const AuditReportModal = ({ isOpen, onClose, document: docData }) => {
 
   const highAndMedClauses = clauses.filter((c) => c.riskLevel !== "Low");
   const displayClauses = highAndMedClauses.length > 0 ? highAndMedClauses : clauses.slice(0, 6);
+  const missingClauses = analysis.missingClauses || [];
+  const compoundRisks = analysis.compoundRisks || [];
 
   const handleDownloadPdf = async () => {
     setIsGeneratingPdf(true);
@@ -403,7 +405,58 @@ const AuditReportModal = ({ isOpen, onClose, document: docData }) => {
               </div>
             </div>
 
-            {/* Section 4: Pre-Signing Checklist */}
+            {/* Section 4: Missing Safeguards & Compound Risks (when detected) */}
+            {(missingClauses.length > 0 || compoundRisks.length > 0) && (
+              <div className="space-y-3 avoid-break">
+                {compoundRisks.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: isLight ? "#fef2f2" : "#2a1215",
+                      borderColor: isLight ? "#fecaca" : "#7f1d1d",
+                    }}
+                    className="p-4 rounded-xl border space-y-1.5"
+                  >
+                    <h4
+                      style={{ color: isLight ? "#991b1b" : "#fca5a5" }}
+                      className="text-xs font-bold uppercase tracking-wider"
+                    >
+                      Compound Risk Multipliers Detected ({compoundRisks.length})
+                    </h4>
+                    {compoundRisks.map((cr, idx) => (
+                      <p key={idx} style={{ color: isLight ? "#7f1d1d" : "#fecaca" }} className="text-xs leading-relaxed">
+                        <strong>{(cr.clauses || []).join(" + ")}</strong> ({cr.dimension} +{cr.boost}): {cr.explanation}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {missingClauses.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: isLight ? "#f8fafc" : "#131b2e",
+                      borderColor: isLight ? "#e2e8f0" : "#1e293b",
+                    }}
+                    className="p-4 rounded-xl border space-y-2"
+                  >
+                    <h4
+                      style={{ color: isLight ? "#0f172a" : "#ffffff" }}
+                      className="text-xs font-bold uppercase tracking-wider"
+                    >
+                      Missing Protective Clauses ({missingClauses.length})
+                    </h4>
+                    <div className="space-y-1.5">
+                      {missingClauses.map((mc, idx) => (
+                        <div key={idx} className="text-xs leading-relaxed" style={{ color: isLight ? "#334155" : "#cbd5e1" }}>
+                          <strong>{mc.title}</strong> ({mc.importance}): {mc.recommendation}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Section 5: Pre-Signing Checklist */}
             <div
               style={{
                 backgroundColor: isLight ? "#fefce8" : "#1e2017",

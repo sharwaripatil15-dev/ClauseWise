@@ -1,10 +1,19 @@
 import { useState, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { createDocument } from "../api/documents.api";
+import { useAuth } from "../context/AuthContext";
 import AppLayout from "../components/AppLayout";
 
+const PERSONA_OPTIONS = [
+  "", "Tenant", "Employee", "Student", "Freelancer",
+  "Small Business Owner", "Investor", "Parent", "Senior Citizen",
+];
+
 const Upload = () => {
+  const { profile } = useAuth();
   const [file, setFile] = useState(null);
+  const [personaOverride, setPersonaOverride] = useState(null);
+  const persona = personaOverride !== null ? personaOverride : (profile?.persona || "");
   const [dragActive, setDragActive] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
@@ -55,7 +64,7 @@ const Upload = () => {
 
     try {
       setAnalyzing(true);
-      const document = await createDocument(file);
+      const document = await createDocument(file, persona);
       navigate(`/documents/${document._id}`);
     } catch (err) {
       console.error(err);
@@ -146,6 +155,24 @@ const Upload = () => {
                 {error}
               </div>
             )}
+
+            {/* Signing Persona Selector */}
+            <div className="glass-panel rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-white block">Tailor Risk Scoring to Your Role</span>
+                <span className="text-[11px] text-slate-400">Weights financial, legal, and privacy risks for your perspective.</span>
+              </div>
+              <select
+                value={persona}
+                onChange={(e) => setPersonaOverride(e.target.value)}
+                className="bg-slate-900 border border-slate-700 text-white text-xs font-semibold rounded-xl px-3.5 py-2 outline-none focus:border-amber-400"
+              >
+                <option value="">General Consumer</option>
+                {PERSONA_OPTIONS.filter(Boolean).map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
 
             <button
               onClick={handleUpload}

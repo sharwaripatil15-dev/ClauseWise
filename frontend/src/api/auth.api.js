@@ -5,7 +5,13 @@ export const getMe = async () => {
   return res.data.user;
 };
 
-export const updateProfile = async (name) => {
-  const res = await axiosInstance.patch("/auth/me", { name });
+export const updateProfile = async (payload) => {
+  const body = typeof payload === "string" ? { name: payload } : payload;
+  const res = await axiosInstance.patch("/auth/me", body);
   return res.data.user;
+};
+
+export const getSystemHealth = async () => {
+  const res = await axiosInstance.get("/health");
+  return res.data;
 };

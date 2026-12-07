@@ -39,17 +39,68 @@ def relevant_clauses_for_event(doc_id: str, event: str, clauses: List[dict]) -> 
     return [c for c in clauses if c["category"] in categories]
 
 
-def simulate(question: str, doc_id: str, clauses: List[dict]):
+def simulate(question: str, doc_id: str, clauses: List[dict], compound_risks: Optional[List[dict]] = None):
     event = detect_event(question)
     if not event:
-        return None
+        # Fallback: keyword overlap across clause text
+        tokens = [w for w in re.findall(r"[a-z]{3,}", question.lower())]
+        scored = []
+        for c in clauses:
+            blob = f"{c.get('title', '')} {c.get('originalText', '')} {c.get('category', '')}".lower()
+            hits = sum(1 for t in tokens if t in blob)
+            if hits:
+                scored.append((hits, c))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        matched = [c for _, c in scored[:3]] or clauses[:2]
+        event = f"Custom Scenario: {question[:50]}"
+    else:
+        matched = relevant_clauses_for_event(doc_id, event, clauses)
 
-    matched = relevant_clauses_for_event(doc_id, event, clauses)
     days_match = DAYS_RE.search(question)
     day_count = int(days_match.group(1)) if days_match else None
+
+    # Compute rich scenario fields for the frontend ScenarioSimulator
+    has_high = any(c.get("riskLevel") == "High" for c in matched)
+    has_med = any(c.get("riskLevel") == "Medium" for c in matched)
+    severity = "High" if has_high else "Medium" if has_med else "Low"
+
+    amounts = []
+    for c in matched:
+        amounts.extend(c.get("entities", {}).get("amounts") or [])
+    financial_impact = (
+        f"Referenced monetary exposure: {', '.join(dict.fromkeys(amounts[:3]))}"
+        if amounts
+        else "Potential penalty fees, deposit withholding, or notice-period charges apply per matched clauses."
+    )
+
+    matched_titles = {c.get("title") for c in matched}
+    triggered_compounds = [
+        cr for cr in (compound_risks or [])
+        if any(t in matched_titles for t in cr.get("clauses", []))
+    ]
+    compound_risk = len(triggered_compounds) > 0
+    compound_description = (
+        triggered_compounds[0].get("explanation", "")
+        if triggered_compounds
+        else "Multiple clauses may interact under this event; verify notice and cure obligations."
+    )
+
+    actions = [
+        "Review the verbatim wording of the triggered clauses below before acting.",
+        "Send formal written notice to establish an auditable timeline.",
+    ]
+    if day_count is not None:
+        actions.insert(0, f"Confirm whether your {day_count}-day timeline satisfies the notice/grace window in the contract.")
+    if has_high:
+        actions.append("Consider negotiating a mutual revision or waiver using the Negotiation Drafter.")
 
     return {
         "event": event,
         "day_count": day_count,
         "clauses": matched,
+        "severity": severity,
+        "financialImpact": financial_impact,
+        "compoundRisk": compound_risk,
+        "compoundDescription": compound_description,
+        "recommendedActions": actions,
     }

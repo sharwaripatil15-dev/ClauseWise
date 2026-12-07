@@ -21,7 +21,7 @@ export const saveLocalDocs = (docs) => {
   }
 };
 
-export const createDocument = async (file) => {
+export const createDocument = async (file, persona = "") => {
   // 1. Extract real text from the uploaded file (.pdf, .docx, .txt, etc.)
   let extractedText = "";
   let extractionMethod = "none";
@@ -35,13 +35,14 @@ export const createDocument = async (file) => {
   }
 
   // 2. Perform deep legal analysis on the real extracted text
-  const analysisResult = analyzeLegalDocument(extractedText, file.name);
+  const analysisResult = analyzeLegalDocument(extractedText, file.name, persona);
 
   // 3. Attempt backend upload if server is active
   try {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("extractedText", extractedText);
+    if (persona) formData.append("persona", persona);
     const res = await axiosInstance.post("/documents", formData);
     if (res.data?.document) {
       const serverDoc = res.data.document;
@@ -182,6 +183,38 @@ export const generateCounterOffer = async (id, clause, tone = "collaborative") =
   }
 
   return runClientCounterOffer(clause, tone);
+};
+
+export const rescoreDocument = async (id, clauses = [], mitigatedIndices = [], persona = "") => {
+  try {
+    const res = await axiosInstance.post(`/documents/${id}/rescore`, { mitigatedIndices, persona });
+    if (res.data?.riskScore) {
+      return res.data;
+    }
+  } catch (err) {
+    console.warn("Backend rescore offline, computing client-side rescore:", err?.message);
+  }
+
+  const mitigated = new Set(mitigatedIndices);
+  const adjusted = clauses.map((c, idx) =>
+    mitigated.has(idx) ? { ...c, riskLevel: "Low", severityScore: 20 } : c
+  );
+  const highCount = adjusted.filter((c) => c.riskLevel === "High").length;
+  const medCount = adjusted.filter((c) => c.riskLevel === "Medium").length;
+  const overall = Math.min(Math.max(22 + highCount * 16 + medCount * 7, 20), 92);
+
+  return {
+    riskScore: {
+      overall,
+      dimensions: [
+        { label: "Financial Risk", score: Math.min(overall + 4, 95) },
+        { label: "Termination Risk", score: Math.max(overall - 4, 20) },
+        { label: "Privacy Risk", score: Math.max(overall - 12, 20) },
+        { label: "Liability Risk", score: Math.min(overall + 6, 95) },
+      ],
+    },
+    compoundRisks: [],
+  };
 };
 
 const runClientSimulation = (query, docContext, docId = null) => {

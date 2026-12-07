@@ -1,24 +1,47 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
-import { updateProfile } from "../api/auth.api";
+import { updateProfile, getSystemHealth } from "../api/auth.api";
 import AppLayout from "../components/AppLayout";
+
+const PERSONAS = [
+  { value: "", label: "General Consumer (Balanced)" },
+  { value: "Tenant", label: "Tenant / Renter" },
+  { value: "Employee", label: "Employee / Job Candidate" },
+  { value: "Student", label: "Student" },
+  { value: "Freelancer", label: "Freelancer / Contractor" },
+  { value: "Small Business Owner", label: "Small Business Owner" },
+  { value: "Investor", label: "Investor" },
+  { value: "Parent", label: "Parent" },
+  { value: "Senior Citizen", label: "Senior Citizen" },
+];
 
 const Settings = () => {
   const { profile, refreshProfile, user } = useAuth();
   const [name, setName] = useState("");
+  const [persona, setPersona] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [aiStatus, setAiStatus] = useState(null);
 
   useEffect(() => {
-    if (profile) setName(profile.name || "");
+    if (profile) {
+      setName(profile.name || "");
+      setPersona(profile.persona || "");
+    }
   }, [profile]);
+
+  useEffect(() => {
+    getSystemHealth()
+      .then((data) => setAiStatus(data?.aiStatus || null))
+      .catch(() => setAiStatus(null));
+  }, []);
 
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
     setSaved(false);
     try {
-      await updateProfile(name);
+      await updateProfile({ name, persona });
       await refreshProfile();
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
@@ -97,6 +120,26 @@ const Settings = () => {
                   Used for personalizing your risk reports and welcome dashboard.
                 </p>
               </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wide">
+                  Default Signing Persona (Risk Prioritization)
+                </label>
+                <select
+                  value={persona}
+                  onChange={(e) => setPersona(e.target.value)}
+                  className="w-full bg-slate-900/90 border border-slate-800 text-white text-xs sm:text-sm rounded-xl px-4 py-2.5 outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/40 transition"
+                >
+                  {PERSONAS.map((p) => (
+                    <option key={p.value || "default"} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-slate-500 text-[11px] mt-1.5">
+                  Weights Neo4j impact dimensions (e.g., Financial, Legal, Privacy) to match your role when auditing contracts.
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-3 mt-8 pt-5 border-t border-slate-800/80">
@@ -132,14 +175,24 @@ const Settings = () => {
               </span>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800/80 mb-4">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800/80 mb-4 space-y-2">
+              <div className="flex items-center justify-between">
                 <span className="text-xs text-slate-400">Pipeline Mode</span>
-                <span className="text-xs text-amber-400 font-bold">Fast Mock AI</span>
+                <span className="text-xs text-amber-400 font-bold">
+                  {aiStatus?.mode || "Offline Client Engine"}
+                </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">Response Speed</span>
-                <span className="text-xs text-emerald-400 font-bold">&lt; 350ms</span>
+                <span className="text-xs text-slate-400">Knowledge Graph</span>
+                <span className={`text-xs font-bold ${aiStatus?.neo4jConfigured ? "text-emerald-400" : "text-slate-400"}`}>
+                  {aiStatus?.neo4jConfigured ? "Neo4j Connected" : "In-Memory Fallback"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">LLM Provider</span>
+                <span className="text-xs text-slate-300 font-semibold uppercase">
+                  {aiStatus?.llmProvider || "stub"}
+                </span>
               </div>
             </div>
 

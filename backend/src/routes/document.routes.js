@@ -9,6 +9,7 @@ const {
   deleteDocument,
   simulateDocumentScenario,
   generateClauseCounterOffer,
+  rescoreDocument,
 } = require("../controllers/document.controller");
 const chatRoutes = require("./chat.routes");
 
@@ -23,6 +24,7 @@ router.get("/:id", verifyToken, getDocumentById);
 router.delete("/:id", verifyToken, deleteDocument);
 router.post("/:id/scenario", verifyToken, simulateDocumentScenario);
 router.post("/:id/counter-offer", verifyToken, generateClauseCounterOffer);
+router.post("/:id/rescore", verifyToken, rescoreDocument);
 router.use("/:id/chat", chatRoutes);
 
 module.exports = router;

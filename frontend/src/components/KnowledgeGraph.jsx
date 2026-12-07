@@ -175,11 +175,18 @@ const KnowledgeGraph = ({ document: docData, onNegotiateClause }) => {
 
       // Connect each impact dimension to its related category
       categories.forEach((cat) => {
+        const catL = cat.toLowerCase();
+        const dimL = dim.label.toLowerCase();
         let shouldConnect = false;
-        if (dim.label.includes("Financial") && cat.includes("Financial")) shouldConnect = true;
-        if (dim.label.includes("Termination") && cat.includes("Termination")) shouldConnect = true;
-        if (dim.label.includes("Privacy") && cat.includes("Privacy")) shouldConnect = true;
-        if (dim.label.includes("Liability") && (cat.includes("Liability") || cat.includes("Property") || cat.includes("Dispute"))) shouldConnect = true;
+        if (dimL.includes("financial") && (catL.includes("financial") || catL.includes("refund") || catL.includes("payment") || catL.includes("subscription") || catL.includes("warranty"))) shouldConnect = true;
+        if (dimL.includes("termination") && (catL.includes("termination") || catL.includes("cancel"))) shouldConnect = true;
+        if (dimL.includes("privacy") && (catL.includes("privacy") || catL.includes("data"))) shouldConnect = true;
+        if (dimL.includes("security") && (catL.includes("privacy") || catL.includes("data") || catL.includes("liability"))) shouldConnect = true;
+        if (dimL.includes("liability") && (catL.includes("liability") || catL.includes("property") || catL.includes("dispute") || catL.includes("arbitration"))) shouldConnect = true;
+        if (dimL.includes("legal") && (catL.includes("liability") || catL.includes("arbitration") || catL.includes("termination") || catL.includes("dispute") || catL.includes("intellectual"))) shouldConnect = true;
+        if (dimL.includes("flexibility") && (catL.includes("cancel") || catL.includes("refund") || catL.includes("subscription") || catL.includes("arbitration"))) shouldConnect = true;
+        if (dimL.includes("time") && (catL.includes("cancel") || catL.includes("termination"))) shouldConnect = true;
+        if (dimL.includes("transparency") && (catL.includes("general") || catL.includes("subscription") || catL.includes("payment") || catL.includes("warranty"))) shouldConnect = true;
 
         if (shouldConnect) {
           links.push({
@@ -195,26 +202,44 @@ const KnowledgeGraph = ({ document: docData, onNegotiateClause }) => {
       });
     });
 
-    // 5. Compound Risk Interior Chords (Linking cross-category risks across the circle)
+    // 5. Compound Risk Interior Chords (Prefer real backend compoundRisks from MCISF/Neo4j)
     const compoundPairs = [];
-    const highRiskTerm = clauses.find((c) => c.category === "Termination" && c.riskLevel !== "Low");
-    const highRiskFin = clauses.find((c) => c.category === "Financial" && c.riskLevel !== "Low");
-    if (highRiskTerm && highRiskFin) {
-      compoundPairs.push({
-        c1: clauses.indexOf(highRiskTerm),
-        c2: clauses.indexOf(highRiskFin),
-        desc: "Early Exit Penalty + Payment Obligation Lock",
+    const backendCompounds = analysis.compoundRisks || [];
+    if (backendCompounds.length > 0) {
+      backendCompounds.forEach((cr) => {
+        const titles = cr.clauses || [];
+        const c1 = clauses.findIndex((c) => c.title === titles[0]);
+        const c2 = clauses.findIndex((c, i) => c.title === titles[1] && i !== c1);
+        if (c1 !== -1 && c2 !== -1) {
+          compoundPairs.push({
+            c1,
+            c2,
+            desc: `${cr.dimension} (+${cr.boost}): ${cr.explanation}`,
+          });
+        }
       });
     }
 
-    const highRiskLiab = clauses.find((c) => c.category === "Liability" && c.riskLevel !== "Low");
-    const highRiskDispute = clauses.find((c) => c.category === "Dispute Resolution" && c.riskLevel !== "Low");
-    if (highRiskLiab && highRiskDispute) {
-      compoundPairs.push({
-        c1: clauses.indexOf(highRiskLiab),
-        c2: clauses.indexOf(highRiskDispute),
-        desc: "Uncapped Indemnity + Mandatory Foreign Arbitration",
-      });
+    if (compoundPairs.length === 0) {
+      const highRiskTerm = clauses.find((c) => c.category === "Termination" && c.riskLevel !== "Low");
+      const highRiskFin = clauses.find((c) => c.category === "Financial" && c.riskLevel !== "Low");
+      if (highRiskTerm && highRiskFin) {
+        compoundPairs.push({
+          c1: clauses.indexOf(highRiskTerm),
+          c2: clauses.indexOf(highRiskFin),
+          desc: "Early Exit Penalty + Payment Obligation Lock",
+        });
+      }
+
+      const highRiskLiab = clauses.find((c) => c.category === "Liability" && c.riskLevel !== "Low");
+      const highRiskDispute = clauses.find((c) => c.category === "Dispute Resolution" && c.riskLevel !== "Low");
+      if (highRiskLiab && highRiskDispute) {
+        compoundPairs.push({
+          c1: clauses.indexOf(highRiskLiab),
+          c2: clauses.indexOf(highRiskDispute),
+          desc: "Uncapped Indemnity + Mandatory Foreign Arbitration",
+        });
+      }
     }
 
     // Default general compound pair if document has high/medium clauses
@@ -244,7 +269,7 @@ const KnowledgeGraph = ({ document: docData, onNegotiateClause }) => {
     });
 
     return { nodes, links };
-  }, [clauses, riskDimensions, docType, docData]);
+  }, [clauses, riskDimensions, docType, docData, analysis.compoundRisks]);
 
   // Compute final node positions
   const resolvedNodes = useMemo(() => {

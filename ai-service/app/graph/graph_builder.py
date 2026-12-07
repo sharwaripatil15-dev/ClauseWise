@@ -124,3 +124,48 @@ def build_document_graph(doc_id: str, file_name: str, document_type: str, clause
             )
 
     return compound_hits
+
+
+def delete_document_graph(doc_id: str) -> bool:
+    """Remove a Document node and its owned Clause nodes from Neo4j."""
+    try:
+        db.run_write(
+            """
+            MATCH (d:Document {id: $doc_id})
+            OPTIONAL MATCH (d)-[:HAS_CLAUSE]->(c:Clause)
+            DETACH DELETE c, d
+            """,
+            doc_id=doc_id,
+        )
+        return True
+    except Exception as e:
+        logger.warning("Failed to delete Neo4j graph for doc %s: %s", doc_id, e)
+        return False
+
+
+def get_document_graph(doc_id: str) -> dict:
+    """Fetch the Document->Clause->Impact + COMPOUNDS_WITH + Event subgraph from Neo4j."""
+    clauses = db.run_read(
+        """
+        MATCH (d:Document {id: $doc_id})-[:HAS_CLAUSE]->(c:Clause)
+        OPTIONAL MATCH (c)-[a:AFFECTS]->(i:Impact)
+        RETURN c.id AS id, c.title AS title, c.category AS category,
+               c.baseScore AS baseScore, c.riskLevel AS riskLevel,
+               collect({impact: i.name, weight: a.weight}) AS impacts
+        """,
+        doc_id=doc_id,
+    )
+    compounds = db.run_read(
+        """
+        MATCH (d:Document {id: $doc_id})-[:HAS_CLAUSE]->(a:Clause)
+              -[r:COMPOUNDS_WITH]->(b:Clause)
+        RETURN a.id AS source, b.id AS target, r.dimension AS dimension,
+               r.boost AS boost, r.explanation AS explanation
+        """,
+        doc_id=doc_id,
+    )
+    return {
+        "documentId": doc_id,
+        "clauses": [dict(r) for r in clauses],
+        "compounds": [dict(r) for r in compounds],
+    }

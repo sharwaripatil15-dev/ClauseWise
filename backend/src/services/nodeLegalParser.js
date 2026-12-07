@@ -163,11 +163,50 @@ function analyzeText(rawText, fileName) {
 
   const summary = `This document is classified as a ${docType} comprising ${clauses.length} evaluated clauses. It presents ${overall >= 70 ? "high" : overall >= 45 ? "moderate" : "low"} contractual risk (Overall Score: ${overall}/100). Scrutinize all high-risk items prior to formal execution.`;
 
+  // 5. Missing protections / gaps
+  const lowerFull = text.toLowerCase();
+  const protectionChecks = [
+    {
+      title: "Written Notice & Cure Period",
+      keywords: ["cure", "written notice", "days notice"],
+      importance: "High",
+      description: "No clear cure period was detected allowing you to fix an alleged breach before penalties apply.",
+      recommendation: "Add a 15-day written notice and cure period prior to termination or penalty fees.",
+    },
+    {
+      title: "Mutual Liability Cap",
+      keywords: ["liability cap", "exceed the", "aggregate liability", "direct damages"],
+      importance: "Medium",
+      description: "No explicit cap on aggregate financial liability was detected.",
+      recommendation: "Cap liability to fees paid in the preceding 12 months and exclude indirect damages.",
+    },
+  ];
+  if (docType.includes("Rental")) {
+    protectionChecks.unshift({
+      title: "Security Deposit Return Timeline",
+      keywords: ["return", "refund", "deposit", "days of vacating"],
+      importance: "High",
+      description: "No explicit deadline was detected for returning the security deposit after move-out.",
+      recommendation: "Add a fixed refund window (e.g., 21-30 days) with itemized contractor receipts.",
+    });
+  }
+  const missingClauses = protectionChecks.filter(
+    (p) => !p.keywords.some((kw) => lowerFull.includes(kw))
+  );
+
+  // 6. Entities summary (amounts & durations)
+  const moneyRe = /(?:₹|Rs\.?|INR|\$|USD)\s?[\d,]+(?:\.\d+)?/gi;
+  const durRe = /\b\d+\s*(?:day|days|month|months|year|years)\b/gi;
+  const amounts = [...new Set(text.match(moneyRe) || [])].slice(0, 12);
+  const durations = [...new Set(text.match(durRe) || [])].slice(0, 12);
+
   return {
     documentType: docType,
     summary,
     riskScore,
     clauses,
+    missingClauses,
+    entitiesSummary: { amounts, durations },
   };
 }
 

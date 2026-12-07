@@ -143,7 +143,7 @@ const MONEY_REGEX = /(?:₹|Rs\.?|INR|\$|USD|€|EUR|£|GBP)\s?[\d,]+(?:\.\d+)?/
 const DURATION_REGEX = /\b\d+\s*(?:business\s+)?(?:calendar\s+)?(?:day|days|week|weeks|month|months|year|years)\b/gi;
 const PERCENT_REGEX = /\b\d+(?:\.\d+)?%/g;
 
-export function analyzeLegalDocument(rawText, fileName = "") {
+export function analyzeLegalDocument(rawText, fileName = "", persona = "") {
   const text = (rawText || "").trim();
 
   // If text is minimal or missing, generate a structured fallback
@@ -165,7 +165,7 @@ export function analyzeLegalDocument(rawText, fileName = "") {
   const finalClauses = filteredClauses.length >= 2 ? filteredClauses : clauses.slice(0, 6);
 
   // 4. Compute Multi-Dimensional Risk Matrix
-  const riskScore = computeMultiDimensionalRisk(finalClauses);
+  const riskScore = computeMultiDimensionalRisk(finalClauses, persona);
 
   // 5. Generate Dynamic Summary
   const summary = generateDynamicSummary(docTypeInfo.type, finalClauses, riskScore.overall);
@@ -173,12 +173,22 @@ export function analyzeLegalDocument(rawText, fileName = "") {
   // 6. Generate Contextual Q&A Flashcards
   const flashcards = generateContextualFlashcards(finalClauses, docTypeInfo.type);
 
+  // 7. Missing Clauses & Entities Summary
+  const missingClauses = detectMissingProtections(text, docTypeInfo.type);
+  const entitiesSummary = {
+    amounts: [...new Set(finalClauses.flatMap((c) => c.entities?.amounts || []))].slice(0, 12),
+    durations: [...new Set(finalClauses.flatMap((c) => c.entities?.durations || []))].slice(0, 12),
+  };
+
   return {
     documentType: docTypeInfo.type,
     summary,
+    persona: persona || null,
     riskScore,
     clauses: finalClauses,
     flashcards,
+    missingClauses,
+    entitiesSummary,
     extractedCharCount: text.length,
     rawTextExcerpt: text.slice(0, 1200),
   };
@@ -403,7 +413,7 @@ function generateExplanation(title, category, riskLevel, notes, amounts, duratio
   return parts.join(" ");
 }
 
-function computeMultiDimensionalRisk(clauses) {
+function computeMultiDimensionalRisk(clauses, persona = "") {
   let financialCount = 0, financialScore = 0;
   let termCount = 0, termScore = 0;
   let privCount = 0, privScore = 0;
@@ -432,9 +442,17 @@ function computeMultiDimensionalRisk(clauses) {
   const liabAvg = liabCount > 0 ? Math.round(liabScore / liabCount) : 50;
 
   const highCount = clauses.filter((c) => c.riskLevel === "High").length;
-  const medCount = clauses.filter((c) => c.riskLevel === "Medium").length;
 
-  let overall = Math.round((finAvg * 0.3) + (termAvg * 0.3) + (liabAvg * 0.25) + (privAvg * 0.15));
+  let wFin = 0.3, wTerm = 0.3, wLiab = 0.25, wPriv = 0.15;
+  if (persona === "Student" || persona === "Tenant" || persona === "Freelancer") {
+    wFin = 0.38; wTerm = 0.32; wLiab = 0.2; wPriv = 0.1;
+  } else if (persona === "Parent") {
+    wPriv = 0.35; wFin = 0.25; wTerm = 0.2; wLiab = 0.2;
+  } else if (persona === "Employee" || persona === "Small Business Owner") {
+    wLiab = 0.35; wTerm = 0.3; wFin = 0.25; wPriv = 0.1;
+  }
+
+  let overall = Math.round((finAvg * wFin) + (termAvg * wTerm) + (liabAvg * wLiab) + (privAvg * wPriv));
   if (highCount >= 2) overall = Math.max(overall, 68);
   if (highCount >= 3) overall = Math.max(overall, 76);
 
@@ -447,6 +465,53 @@ function computeMultiDimensionalRisk(clauses) {
       { label: "Liability Risk", score: Math.min(liabAvg, 95) },
     ],
   };
+}
+
+function detectMissingProtections(rawText, docType) {
+  const lower = (rawText || "").toLowerCase();
+  const checks = [
+    {
+      title: "Written Notice & Cure Period",
+      keywords: ["cure", "written notice", "days notice"],
+      importance: "High",
+      description: "No explicit cure period was detected allowing you to remedy an alleged breach before penalties trigger.",
+      recommendation: "Add a 15-day written notice and cure period before termination or penalty escalation.",
+    },
+    {
+      title: "Mutual Liability Cap",
+      keywords: ["liability cap", "exceed the", "aggregate liability", "direct damages"],
+      importance: "Medium",
+      description: "No explicit cap on aggregate financial liability was detected.",
+      recommendation: "Cap aggregate liability to fees paid in the prior 12 months and exclude consequential damages.",
+    },
+  ];
+
+  if (docType.includes("Rental")) {
+    checks.unshift({
+      title: "Security Deposit Return Timeline",
+      keywords: ["return", "refund", "deposit", "days of vacating"],
+      importance: "High",
+      description: "No fixed deadline detected for returning your security deposit after move-out.",
+      recommendation: "Specify a 21-30 day deposit return deadline with itemized contractor receipts.",
+    });
+  } else if (docType.includes("Employment")) {
+    checks.unshift({
+      title: "Personal-Time IP Carve-Out",
+      keywords: ["personal time", "own time", "prior inventions", "unrelated"],
+      importance: "High",
+      description: "No carve-out found protecting side projects created on your own time without employer resources.",
+      recommendation: "Explicitly exclude prior inventions and unrelated off-duty work.",
+    });
+  }
+
+  return checks
+    .filter((item) => !item.keywords.some((kw) => lower.includes(kw)))
+    .map(({ title, importance, description, recommendation }) => ({
+      title,
+      importance,
+      description,
+      recommendation,
+    }));
 }
 
 function generateDynamicSummary(docType, clauses, overallScore) {

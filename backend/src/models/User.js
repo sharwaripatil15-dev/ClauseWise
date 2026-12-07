@@ -14,6 +14,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    persona: {
+      type: String,
+      default: "",
+    },
   },
   { timestamps: true }
 );

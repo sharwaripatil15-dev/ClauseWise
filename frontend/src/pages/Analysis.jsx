@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, Link, useSearchParams } from "react-router-dom";
-import { getDocumentById } from "../api/documents.api";
+import { getDocumentById, rescoreDocument } from "../api/documents.api";
 import AppLayout from "../components/AppLayout";
 import ChatBox from "../components/ChatBox";
 import PageLoader from "../components/PageLoader";
@@ -12,9 +12,14 @@ import { riskBadgeClasses, riskDotColor, scoreBarColor, scoreTextColor } from ".
 
 const dimensionMeaning = {
   "Financial Risk": "Hidden costs beyond the base agreement: security deductions, late fees, escalating charges.",
-  "Termination Risk": "Penalties, notice restrictions, or lock-in requirements if you exit before lease maturity.",
+  "Termination Risk": "Penalties, notice restrictions, or lock-in requirements if you exit before maturity.",
   "Privacy Risk": "Collection, processing, background verification, or sharing of your personal & financial records.",
   "Liability Risk": "Indemnification clauses determining who pays legal damages or repairs when disputes arise.",
+  "Legal Restriction": "Waivers of court/class-action rights, mandatory arbitration, or restrictive covenants.",
+  "Consumer Flexibility": "Auto-renewals, cancellation friction, lock-in periods, and opt-out barriers.",
+  "Transparency": "Clarity of pricing, renewal reminders, and advance notice of unilateral modifications.",
+  "Time Commitment": "Minimum lock-in durations, notice windows, and fixed-term obligations.",
+  "Security Risk": "Exposure of sensitive data, third-party disclosures, and breach liability.",
 };
 
 const dimensionIcons = {
@@ -53,6 +58,9 @@ const Analysis = () => {
   const [isNegotiationOpen, setIsNegotiationOpen] = useState(false);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
   const [selectedClauseToNegotiate, setSelectedClauseToNegotiate] = useState(null);
+  const [mitigatedIndices, setMitigatedIndices] = useState([]);
+  const [simulatedScore, setSimulatedScore] = useState(null);
+  const [rescoring, setRescoring] = useState(false);
 
   const openNegotiation = (clause) => {
     setSelectedClauseToNegotiate(clause);
@@ -61,10 +69,36 @@ const Analysis = () => {
 
   useEffect(() => {
     getDocumentById(id)
-      .then(setDoc)
+      .then((loadedDoc) => {
+        setDoc(loadedDoc);
+        setMitigatedIndices([]);
+        setSimulatedScore(null);
+      })
       .catch((err) => console.error("Error loading document:", err))
       .finally(() => setLoading(false));
   }, [id]);
+
+  const toggleClauseMitigation = async (clauseIdx) => {
+    const next = mitigatedIndices.includes(clauseIdx)
+      ? mitigatedIndices.filter((i) => i !== clauseIdx)
+      : [...mitigatedIndices, clauseIdx];
+    setMitigatedIndices(next);
+    if (next.length === 0) {
+      setSimulatedScore(null);
+      return;
+    }
+    setRescoring(true);
+    try {
+      const clausesList = doc?.analysisResult?.clauses || [];
+      const persona = doc?.analysisResult?.persona || "";
+      const res = await rescoreDocument(id, clausesList, next, persona);
+      setSimulatedScore(res?.riskScore || null);
+    } catch (err) {
+      console.error("Rescore error:", err);
+    } finally {
+      setRescoring(false);
+    }
+  };
 
   const handleTabChange = (tab) => {
     setActiveTab(tab);
@@ -106,10 +140,20 @@ const Analysis = () => {
   }
 
   const result = doc.analysisResult || {};
-  const overall = result.riskScore?.overall ?? 62;
+  const activeRiskScore = simulatedScore || result.riskScore || {};
+  const originalOverall = result.riskScore?.overall ?? 62;
+  const overall = activeRiskScore.overall ?? originalOverall;
   const overallLabel = overall >= 65 ? "High" : overall >= 40 ? "Moderate" : "Low";
   const clauses = result.clauses || [];
   const flashcards = result.flashcards || [];
+  const compoundRisks = result.compoundRisks || [];
+  const missingClauses = result.missingClauses || [];
+  const extractedAmounts = result.entitiesSummary?.amounts?.length
+    ? result.entitiesSummary.amounts
+    : [...new Set(clauses.flatMap((c) => c.entities?.amounts || []))].slice(0, 10);
+  const extractedDurations = result.entitiesSummary?.durations?.length
+    ? result.entitiesSummary.durations
+    : [...new Set(clauses.flatMap((c) => c.entities?.durations || []))].slice(0, 10);
 
   const filteredClauses = clauses.filter((c) => {
     if (clauseFilter === "all") return true;
@@ -153,6 +197,11 @@ const Analysis = () => {
               <span className="text-[11px] font-bold text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20 uppercase tracking-wide">
                 {result.documentType || "Legal Contract"}
               </span>
+              {result.persona && (
+                <span className="text-[11px] font-bold text-sky-300 bg-sky-500/10 px-2.5 py-0.5 rounded-full border border-sky-500/20">
+                  Persona: {result.persona}
+                </span>
+              )}
               <span className="text-slate-500 text-xs">•</span>
               <span className="text-slate-400 text-xs">
                 Audited on {new Date(doc.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
@@ -376,7 +425,7 @@ const Analysis = () => {
               </div>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {result.riskScore?.dimensions?.map((d, i) => {
+                {activeRiskScore.dimensions?.map((d, i) => {
                   const score = d.score || 0;
                   const severity = score >= 65 ? "High" : score >= 40 ? "Moderate" : "Low";
 
@@ -427,12 +476,145 @@ const Analysis = () => {
                 })}
               </div>
             </div>
+
+            {/* Compound Risk Multipliers (MCISF / Neo4j) */}
+            {compoundRisks.length > 0 && (
+              <div className="glass-panel rounded-3xl p-6 border border-rose-500/30 bg-rose-500/5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold uppercase">
+                      Compound Traps ({compoundRisks.length})
+                    </span>
+                    <h3 className="text-white font-bold text-base">Escalating Clause Interactions</h3>
+                  </div>
+                </div>
+                <div className="grid md:grid-cols-2 gap-3">
+                  {compoundRisks.map((cr, i) => (
+                    <div key={i} className="p-4 rounded-2xl bg-slate-950/70 border border-rose-500/20 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-rose-300">
+                          {(cr.clauses || []).join(" + ")}
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                          {cr.dimension} +{cr.boost}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{cr.explanation}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Missing Protections / Gap Detector & Extracted Entities */}
+            {(missingClauses.length > 0 || extractedAmounts.length > 0 || extractedDurations.length > 0) && (
+              <div className="grid lg:grid-cols-3 gap-5">
+                {missingClauses.length > 0 && (
+                  <div className="lg:col-span-2 glass-panel rounded-3xl p-6 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-white font-bold text-base">Missing Safeguards & Protection Gaps</h3>
+                        <p className="text-slate-400 text-xs mt-0.5">
+                          Protective terms expected for a {result.documentType || "contract"} that were not found.
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                        {missingClauses.length} Gaps
+                      </span>
+                    </div>
+                    <div className="space-y-2.5">
+                      {missingClauses.map((gap, idx) => (
+                        <div key={idx} className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-white">{gap.title}</span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${riskBadgeClasses(gap.importance)}`}>
+                              {gap.importance} Priority
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400">{gap.description}</p>
+                          <p className="text-xs text-emerald-300 font-medium">
+                            Suggested Fix: {gap.recommendation}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(extractedAmounts.length > 0 || extractedDurations.length > 0) && (
+                  <div className="glass-panel rounded-3xl p-6 space-y-4">
+                    <div>
+                      <h3 className="text-white font-bold text-base">Key Figures & Timelines</h3>
+                      <p className="text-slate-400 text-xs mt-0.5">
+                        Monetary benchmarks and notice/lock-in windows extracted from verbatim clauses.
+                      </p>
+                    </div>
+                    {extractedAmounts.length > 0 && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block mb-2">
+                          Monetary Amounts
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {extractedAmounts.map((amt, i) => (
+                            <span key={i} className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-amber-300">
+                              {amt}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {extractedDurations.length > 0 && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold tracking-wider text-sky-400 block mb-2">
+                          Timeframes & Deadlines
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {extractedDurations.map((dur, i) => (
+                            <span key={i} className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-sky-300">
+                              {dur}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {/* CLAUSES TAB */}
         {activeTab === "Clauses" && (
           <div className="space-y-4">
+            {/* Interactive What-If Risk Mitigation Banner */}
+            {mitigatedIndices.length > 0 && (
+              <div className="glass-panel rounded-2xl p-4 border border-emerald-500/30 bg-emerald-500/5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/30">
+                    What-If Simulation Active
+                  </span>
+                  <span className="text-xs sm:text-sm text-slate-200">
+                    Mitigating <strong>{mitigatedIndices.length}</strong> clause{mitigatedIndices.length > 1 ? "s" : ""} shifts risk score from{" "}
+                    <strong className="text-rose-300">{originalOverall}</strong> to{" "}
+                    <strong className="text-emerald-400">{rescoring ? "..." : overall}</strong>
+                    {!rescoring && overall < originalOverall && (
+                      <span className="text-emerald-400 font-bold ml-1">(-{originalOverall - overall} pts)</span>
+                    )}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    setMitigatedIndices([]);
+                    setSimulatedScore(null);
+                  }}
+                  className="text-xs font-semibold text-slate-300 hover:text-white bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-lg transition"
+                >
+                  Reset Simulation
+                </button>
+              </div>
+            )}
+
             {/* Filter Pills Bar */}
             <div className="flex items-center justify-between flex-wrap gap-3 pb-2">
               <div className="flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 rounded-xl p-1">
@@ -464,11 +646,15 @@ const Analysis = () => {
             ) : (
               <div className="space-y-3">
                 {filteredClauses.map((clause, idx) => {
+                  const originalIdx = clauses.indexOf(clause);
+                  const isMitigated = mitigatedIndices.includes(originalIdx);
                   const isExpanded = !!expandedClauses[idx];
                   return (
                     <div
                       key={idx}
-                      className="glass-panel rounded-2xl p-5 hover:border-slate-700 transition-all duration-200"
+                      className={`glass-panel rounded-2xl p-5 transition-all duration-200 ${
+                        isMitigated ? "border-emerald-500/40 bg-emerald-500/5" : "hover:border-slate-700"
+                      }`}
                     >
                       <div
                         onClick={() => toggleClauseExpand(idx)}
@@ -484,13 +670,35 @@ const Analysis = () => {
                                 {clause.category}
                               </span>
                             )}
+                            {isMitigated && (
+                              <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-md border border-emerald-500/30">
+                                Simulated Mitigated
+                              </span>
+                            )}
                           </div>
                           <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
                             {clause.plainExplanation}
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                          {clause.riskLevel !== "Low" && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleClauseMitigation(originalIdx);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                                isMitigated
+                                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                  : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+                              }`}
+                              title="Simulate negotiating/mitigating this clause to preview risk score impact"
+                            >
+                              <span>{isMitigated ? "✓ Mitigated" : "Simulate Fix"}</span>
+                            </button>
+                          )}
+
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -505,9 +713,9 @@ const Analysis = () => {
                             <span className="hidden sm:inline">Negotiate</span>
                           </button>
 
-                          <span className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border font-semibold ${riskBadgeClasses(clause.riskLevel)}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${riskDotColor(clause.riskLevel)}`} />
-                            <span>{clause.riskLevel}</span>
+                          <span className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border font-semibold ${riskBadgeClasses(isMitigated ? "Low" : clause.riskLevel)}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${riskDotColor(isMitigated ? "Low" : clause.riskLevel)}`} />
+                            <span>{isMitigated ? "Low" : clause.riskLevel}</span>
                           </span>
 
                           <button

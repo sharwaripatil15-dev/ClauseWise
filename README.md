@@ -1,4 +1,6 @@
-## Setup
+## Setupp
+
+
 
 ### 1. Backend `.env`
 don't commit/share .env file anywhere else - it has real database and Firebase credentials

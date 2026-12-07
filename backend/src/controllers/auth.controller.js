@@ -5,6 +5,7 @@ const getMe = async (req, res) => {
       id: req.user._id,
       email: req.user.email,
       name: req.user.name,
+      persona: req.user.persona || "",
       createdAt: req.user.createdAt,
     },
   });
@@ -12,13 +13,19 @@ const getMe = async (req, res) => {
 
 const updateMe = async (req, res, next) => {
   try {
-    const { name } = req.body;
+    const { name, persona } = req.body;
     if (name !== undefined) req.user.name = name;
+    if (persona !== undefined) req.user.persona = persona;
     await req.user.save();
 
     res.status(200).json({
       success: true,
-      user: { id: req.user._id, email: req.user.email, name: req.user.name },
+      user: {
+        id: req.user._id,
+        email: req.user.email,
+        name: req.user.name,
+        persona: req.user.persona || "",
+      },
     });
   } catch (err) {
     next(err);

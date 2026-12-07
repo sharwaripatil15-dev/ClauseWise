@@ -6,12 +6,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.schemas import (
     AnalyzeResponse, FlashcardsResponse, ChatRequest, ChatResponse,
-    ScenarioRequest, ScenarioResponse,
+    ScenarioRequest, ScenarioResponse, CounterOfferRequest, CounterOfferResponse,
+    RescoreRequest, RescoreResponse,
 )
-from app.services.analysis_service import analyze_document
+from app.services.analysis_service import analyze_document, rescore_clauses
 from app.services.flashcard_service import generate_flashcards
 from app.services.chat_service import answer_question
-from app.graph import neo4j_client, scenario_engine
+from app.graph import neo4j_client, scenario_engine, graph_builder
+from app.llm.client import llm_client
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("clausewise-ai")
@@ -99,7 +101,12 @@ async def flashcards(analysisResult: dict):
 @app.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest):
     try:
-        answer = answer_question(payload.question, payload.documentContext, payload.persona)
+        answer = answer_question(
+            payload.question,
+            payload.documentContext,
+            payload.persona,
+            payload.history,
+        )
         return {"answer": answer}
     except Exception as e:
         logger.exception("Chat failed")
@@ -108,26 +115,72 @@ async def chat(payload: ChatRequest):
 
 @app.post("/scenario", response_model=ScenarioResponse)
 async def scenario(payload: ScenarioRequest):
-    """Bonus endpoint: dedicated scenario simulation, useful for a
-    'What happens if...' UI widget separate from free-form chat."""
+    """Dedicated scenario simulation for the interactive 'What-If' sandbox."""
     try:
         clauses = payload.documentContext.get("clauses", [])
         normalized = [{**c, "flags": c.get("flags", {}), "entities": c.get("entities", {})} for c in clauses]
-        doc_id = payload.documentContext.get("documentId", "")
-        sim = scenario_engine.simulate(payload.eventQuery, doc_id, normalized)
-        if not sim:
-            return {"event": "Unknown", "outcome": "Couldn't detect a recognizable scenario in that question.",
-                    "relevantClauses": []}
-        from app.llm.client import llm_client
+        compound_risks = payload.documentContext.get("compoundRisks", [])
+        doc_id = payload.documentId or payload.documentContext.get("documentId", "")
+        sim = scenario_engine.simulate(payload.eventQuery, doc_id, normalized, compound_risks=compound_risks)
         outcome = llm_client.answer_scenario(sim["event"], sim["day_count"], sim["clauses"])
         return {
             "event": sim["event"],
+            "severity": sim["severity"],
+            "financialImpact": sim["financialImpact"],
+            "compoundRisk": sim["compoundRisk"],
+            "compoundDescription": sim["compoundDescription"],
+            "summaryVerdict": outcome,
+            "recommendedActions": sim["recommendedActions"],
+            "triggeredClauses": sim["clauses"][:4],
             "outcome": outcome,
-            "relevantClauses": [c["title"] for c in sim["clauses"]],
+            "relevantClauses": [c.get("title", "") for c in sim["clauses"]],
         }
     except Exception as e:
         logger.exception("Scenario simulation failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/counter-offer", response_model=CounterOfferResponse)
+async def counter_offer(payload: CounterOfferRequest):
+    try:
+        return llm_client.generate_counter_offer(payload.clause, payload.tone, payload.documentContext)
+    except Exception as e:
+        logger.exception("Counter-offer generation failed")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/rescore", response_model=RescoreResponse)
+async def rescore(payload: RescoreRequest):
+    try:
+        return rescore_clauses(
+            payload.documentId or "",
+            payload.clauses,
+            payload.mitigatedIndices,
+            payload.persona,
+        )
+    except Exception as e:
+        logger.exception("Rescore failed")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/graph/{document_id}")
+async def get_graph(document_id: str):
+    if not settings.neo4j_configured:
+        return {"success": False, "source": "in-memory", "clauses": [], "compounds": []}
+    try:
+        data = graph_builder.get_document_graph(document_id)
+        return {"success": True, "source": "neo4j", **data}
+    except Exception as e:
+        logger.warning("Failed to fetch graph from Neo4j: %s", e)
+        return {"success": False, "source": "in-memory", "clauses": [], "compounds": []}
+
+
+@app.delete("/graph/{document_id}")
+async def delete_graph(document_id: str):
+    if not settings.neo4j_configured:
+        return {"success": True, "deleted": False}
+    deleted = graph_builder.delete_document_graph(document_id)
+    return {"success": True, "deleted": deleted}
 
 
 if __name__ == "__main__":
