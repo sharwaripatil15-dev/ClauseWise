@@ -8,10 +8,13 @@ talks to Neo4j or does NLP itself.
 ## Contract with the Node backend
 
 - `POST /analyze` (multipart: file, fileType, fileName, documentId, persona?)
-  → `{ documentType, summary, riskScore, clauses[], compoundRisks[] }`
+  → `{ documentType, summary, persona, riskScore, clauses[], compoundRisks[], missingClauses[], entitiesSummary }`
 - `POST /flashcards` (body: the analyze response) → `{ flashcards[] }`
-- `POST /chat` (body: `{ documentContext, question, persona? }`) → `{ answer }`
-- `POST /scenario` — same idea, dedicated to "what happens if..." questions
+- `POST /chat` (body: `{ documentContext, question, persona?, history? }`) → `{ answer }`
+- `POST /scenario` (body: `{ documentContext, eventQuery, persona?, documentId? }`) → structured scenario verdict, severity, financial impact, compound flags, actions & triggered clauses
+- `POST /counter-offer` (body: `{ clause, tone, documentContext }`) → `{ flaw, counterClause, legalRationale, emailDraft }`
+- `POST /rescore` (body: `{ documentId?, clauses, mitigatedIndices, persona? }`) → `{ riskScore, compoundRisks }`
+- `GET /graph/{document_id}` & `DELETE /graph/{document_id}` — inspect or clean up a document's Neo4j subgraph
 
 `documentContext.documentId` is what lets `/chat` traverse the same graph
 that `/analyze` built, so scenario questions use real Event→Clause edges
