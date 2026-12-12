@@ -1,63 +1,236 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { simulateScenario } from "../api/documents.api";
-import { riskBadgeClasses, riskDotColor } from "../utils/riskColors";
+import { riskBadgeClasses } from "../utils/riskColors";
 
-const PRESET_SCENARIOS = [
+const SCENARIO_ICONS = {
+  exit: (
+    <svg className="w-5 h-5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+    </svg>
+  ),
+  shield: (
+    <svg className="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+    </svg>
+  ),
+  clock: (
+    <svg className="w-5 h-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  ),
+  check: (
+    <svg className="w-5 h-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+  ),
+};
+
+const AGREEMENT_SCENARIO_CONFIGS = [
   {
-    id: "early_exit",
-    title: "Break Lease 3 Months Early",
-    query: "What happens if I have to move out 3 months early due to a job relocation?",
-    icon: (
-      <svg className="w-5 h-5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-      </svg>
-    ),
-    badge: "High Liability Risk",
-    badgeColor: "rose",
+    match: (t) => t.includes("rental") || (t.includes("lease") && !t.includes("commercial")),
+    placeholder: "I need to vacate early due to relocation? / landlord withholds deposit?",
+    presets: [
+      { id: "early_exit", title: "Break Lease 3 Months Early", query: "What happens if I have to move out 3 months early due to relocation?", iconType: "exit", badge: "Early Exit", badgeColor: "rose" },
+      { id: "damage", title: "Appliance & Pipe Damage", query: "What happens if a fixture or pipe breaks or walls need repair?", iconType: "shield", badge: "Repair Liability", badgeColor: "amber" },
+      { id: "late_rent", title: "Delayed Rent Payment", query: "What if my paycheck is delayed and I pay rent 7 days late?", iconType: "clock", badge: "Notice & Fee", badgeColor: "sky" },
+      { id: "deposit_dispute", title: "Deposit Refund Delay", query: "What happens if the landlord delays returning my security deposit?", iconType: "check", badge: "Deposit Rights", badgeColor: "emerald" },
+    ],
   },
   {
-    id: "damage",
-    title: "Appliance & Pipe Damage",
-    query: "What happens if the kitchen sink pipe bursts or walls need painting?",
-    icon: (
-      <svg className="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-      </svg>
-    ),
-    badge: "Repair Deductions",
-    badgeColor: "amber",
+    match: (t) => t.includes("commercial lease"),
+    placeholder: "we want to sublease the space? / CAM charges spike mid-term?",
+    presets: [
+      { id: "early_exit", title: "Early Commercial Exit", query: "What penalties apply if our business terminates the commercial lease early?", iconType: "exit", badge: "Termination", badgeColor: "rose" },
+      { id: "cam", title: "CAM & Maintenance Spike", query: "Can the lessor pass structural repairs or increased CAM charges to us?", iconType: "shield", badge: "Cost Exposure", badgeColor: "amber" },
+      { id: "late_rent", title: "Late Base Rent Cure", query: "What cure period applies if a monthly base rent payment is delayed?", iconType: "clock", badge: "Default Window", badgeColor: "sky" },
+      { id: "sublet", title: "Sublease or Assignment", query: "Can we sublease or assign the premises to an affiliate or buyer?", iconType: "check", badge: "Flexibility", badgeColor: "emerald" },
+    ],
   },
   {
-    id: "late_rent",
-    title: "Delayed Rent Payment",
-    query: "What if my paycheck is delayed and I pay rent 7 days late?",
-    icon: (
-      <svg className="w-5 h-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    ),
-    badge: "Notice & Interest",
-    badgeColor: "sky",
+    match: (t) => t.includes("employment"),
+    placeholder: "I build a weekend side project? / I join a competitor after leaving?",
+    presets: [
+      { id: "non_compete", title: "Join a Competitor After Exit", query: "What happens if I leave and join a competing company within 12 months?", iconType: "exit", badge: "Non-Compete", badgeColor: "rose" },
+      { id: "personal_ip", title: "Weekend Side Project IP", query: "Does the employer own software or inventions I create on my personal time?", iconType: "shield", badge: "IP Ownership", badgeColor: "amber" },
+      { id: "resignation", title: "Resign Before Probation / Term", query: "What notice period or penalties apply if I resign early?", iconType: "clock", badge: "Exit Notice", badgeColor: "sky" },
+      { id: "severance", title: "Termination Without Cause", query: "What severance or compensation am I owed if terminated without cause?", iconType: "check", badge: "Severance", badgeColor: "emerald" },
+    ],
   },
   {
-    id: "deposit_dispute",
-    title: "Deposit Refund Delay",
-    query: "What happens if the landlord delays returning my security deposit past 30 days?",
-    icon: (
-      <svg className="w-5 h-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    ),
-    badge: "Statutory Rights",
-    badgeColor: "emerald",
+    match: (t) => t.includes("non-disclosure") || t.includes("nda"),
+    placeholder: "a court orders disclosure? / an employee accidentally shares info?",
+    presets: [
+      { id: "breach", title: "Accidental Info Disclosure", query: "What damages or injunctions apply if confidential info is accidentally disclosed?", iconType: "exit", badge: "Injunction Risk", badgeColor: "rose" },
+      { id: "compelled", title: "Subpoena / Legal Disclosure", query: "Am I protected if a court or regulator compels disclosure of confidential data?", iconType: "shield", badge: "Safe Harbor", badgeColor: "amber" },
+      { id: "duration", title: "Post-Term Secrecy Window", query: "How long do confidentiality obligations survive after the agreement ends?", iconType: "clock", badge: "Survival Term", badgeColor: "sky" },
+      { id: "independent", title: "Independently Developed Work", query: "Are materials I already knew or developed independently excluded from secrecy?", iconType: "check", badge: "Exclusions", badgeColor: "emerald" },
+    ],
+  },
+  {
+    match: (t) => t.includes("contractor") || t.includes("service"),
+    placeholder: "the client delays paying an invoice? / scope changes mid-milestone?",
+    presets: [
+      { id: "early_cancel", title: "Client Cancels Mid-Project", query: "What fees are payable if the client terminates the project early?", iconType: "exit", badge: "Kill Fee", badgeColor: "rose" },
+      { id: "ip_transfer", title: "Unpaid Deliverables & IP", query: "When does work product IP transfer if an invoice remains unpaid?", iconType: "shield", badge: "IP & Indemnity", badgeColor: "amber" },
+      { id: "late_invoice", title: "Client Delays Invoice Payment", query: "What remedies or late interest apply if the client pays an invoice late?", iconType: "clock", badge: "Payment Terms", badgeColor: "sky" },
+      { id: "scope_creep", title: "Out-of-Scope Change Request", query: "How are extra deliverables or scope revisions billed and approved?", iconType: "check", badge: "Scope Control", badgeColor: "emerald" },
+    ],
+  },
+  {
+    match: (t) => t.includes("saas") || t.includes("software") || t.includes("terms") || t.includes("privacy"),
+    placeholder: "the vendor raises prices unilaterally? / we miss the auto-renewal cutoff?",
+    presets: [
+      { id: "auto_renew", title: "Missed Renewal Cutoff", query: "What happens if we miss the cancellation notice window before auto-renewal?", iconType: "exit", badge: "Auto-Renewal", badgeColor: "rose" },
+      { id: "data_breach", title: "Vendor Outage or Data Breach", query: "Is the provider's liability capped if our data is breached or service goes down?", iconType: "shield", badge: "Liability Cap", badgeColor: "amber" },
+      { id: "unilateral", title: "Unilateral Price / Term Change", query: "Can the provider change fees or terms without advance written consent?", iconType: "clock", badge: "Term Changes", badgeColor: "sky" },
+      { id: "data_export", title: "Account Cancellation & Export", query: "Can we export our data and get a pro-rata refund if we cancel?", iconType: "check", badge: "Data & Exit", badgeColor: "emerald" },
+    ],
+  },
+  {
+    match: (t) => t.includes("loan") || t.includes("promissory"),
+    placeholder: "an installment is 10 days late? / I repay the principal early?",
+    presets: [
+      { id: "default", title: "Missed Installment Default", query: "What default rate or acceleration triggers if a payment is missed?", iconType: "exit", badge: "Acceleration", badgeColor: "rose" },
+      { id: "collateral", title: "Collateral Enforcement", query: "When can the lender seize collateral or enforce personal guarantees?", iconType: "shield", badge: "Collateral Risk", badgeColor: "amber" },
+      { id: "grace", title: "Late Payment Grace Window", query: "Is there a cure or grace period before default interest accrues?", iconType: "clock", badge: "Grace Period", badgeColor: "sky" },
+      { id: "prepay", title: "Early Loan Prepayment", query: "Are there prepayment penalties if I pay off the principal ahead of schedule?", iconType: "check", badge: "Prepayment", badgeColor: "emerald" },
+    ],
+  },
+  {
+    match: (t) => t.includes("partnership") || t.includes("operating"),
+    placeholder: "a partner wants to exit? / partners deadlock on a major vote?",
+    presets: [
+      { id: "partner_exit", title: "Partner Withdrawal / Buyout", query: "How is a departing partner's ownership valued and bought out?", iconType: "exit", badge: "Exit & Buyout", badgeColor: "rose" },
+      { id: "liability", title: "Personal vs Firm Liability", query: "Can a partner be held personally liable for partnership debts or claims?", iconType: "shield", badge: "Liability", badgeColor: "amber" },
+      { id: "deadlock", title: "Voting Deadlock Resolution", query: "What happens if partners deadlock on a major business or capital decision?", iconType: "clock", badge: "Governance", badgeColor: "sky" },
+      { id: "profit", title: "Profit & Capital Distribution", query: "How are profits, losses, and capital calls allocated among partners?", iconType: "check", badge: "Distributions", badgeColor: "emerald" },
+    ],
+  },
+  {
+    match: (t) => t.includes("sales") || t.includes("supply"),
+    placeholder: "delivered goods fail inspection? / shipment is delayed in transit?",
+    presets: [
+      { id: "cancel_order", title: "Order Cancellation Penalty", query: "What restocking or cancellation fees apply if a purchase order is cancelled?", iconType: "exit", badge: "Cancellation", badgeColor: "rose" },
+      { id: "defective", title: "Defective Goods & Warranty", query: "How long is the inspection window to reject defective goods and claim indemnity?", iconType: "shield", badge: "Risk of Loss", badgeColor: "amber" },
+      { id: "delay", title: "Late Shipment & Force Majeure", query: "What remedies apply if the supplier misses the delivery milestone?", iconType: "clock", badge: "Delivery SLA", badgeColor: "sky" },
+      { id: "payment", title: "Payment Dispute & Offset", query: "Can the buyer withhold payment for disputed or non-conforming goods?", iconType: "check", badge: "Buyer Rights", badgeColor: "emerald" },
+    ],
   },
 ];
+
+const CATEGORY_SCENARIO_TEMPLATES = {
+  Termination: (title) => ({
+    id: `cat-term-${title}`,
+    title: `Early Exit (${title})`,
+    query: `What notice period or penalties apply under "${title}" if a party terminates early?`,
+    iconType: "exit",
+    badge: "Termination",
+    badgeColor: "rose",
+  }),
+  Financial: (title) => ({
+    id: `cat-fin-${title}`,
+    title: `Payment & Fee Dispute`,
+    query: `What happens if a payment is delayed or a fee is disputed under "${title}"?`,
+    iconType: "clock",
+    badge: "Financial Risk",
+    badgeColor: "sky",
+  }),
+  Liability: (title) => ({
+    id: `cat-liab-${title}`,
+    title: `Claim & Indemnification`,
+    query: `What financial damages or defense costs apply under "${title}" if a claim arises?`,
+    iconType: "shield",
+    badge: "Liability",
+    badgeColor: "amber",
+  }),
+  Privacy: (title) => ({
+    id: `cat-priv-${title}`,
+    title: `Confidentiality Breach`,
+    query: `What happens if protected data or confidential terms under "${title}" are disclosed?`,
+    iconType: "shield",
+    badge: "Privacy",
+    badgeColor: "amber",
+  }),
+  "Intellectual Property": (title) => ({
+    id: `cat-ip-${title}`,
+    title: `IP & Restrictive Covenant`,
+    query: `How does "${title}" restrict independent work, ownership, or post-exit activity?`,
+    iconType: "exit",
+    badge: "IP / Restriction",
+    badgeColor: "rose",
+  }),
+  "Dispute Resolution": (title) => ({
+    id: `cat-disp-${title}`,
+    title: `Dispute & Arbitration Path`,
+    query: `If a dispute arises under "${title}", where must it be resolved and are court rights waived?`,
+    iconType: "check",
+    badge: "Dispute Rights",
+    badgeColor: "emerald",
+  }),
+};
+
+function buildScenariosForDocument(documentContext) {
+  const docType = (documentContext?.documentType || "").toLowerCase();
+  const clauses = documentContext?.clauses || [];
+
+  const matchedConfig = AGREEMENT_SCENARIO_CONFIGS.find((cfg) => cfg.match(docType));
+  if (matchedConfig) {
+    return {
+      placeholder: matchedConfig.placeholder,
+      presets: matchedConfig.presets,
+    };
+  }
+
+  // Dynamic clause-driven scenarios for general/custom agreements
+  const presets = [];
+  const usedCategories = new Set();
+  const sortedClauses = [...clauses].sort((a, b) => (b.severityScore || 0) - (a.severityScore || 0));
+
+  for (const clause of sortedClauses) {
+    const cat = clause.category || "General";
+    const builder = CATEGORY_SCENARIO_TEMPLATES[cat];
+    if (builder && !usedCategories.has(cat)) {
+      usedCategories.add(cat);
+      presets.push(builder(clause.title || cat));
+    }
+    if (presets.length >= 4) break;
+  }
+
+  const genericDefaults = [
+    { id: "gen-exit", title: "Early Agreement Termination", query: "What notice window or penalties apply if either party terminates this agreement early?", iconType: "exit", badge: "Termination", badgeColor: "rose" },
+    { id: "gen-liab", title: "Breach & Liability Exposure", query: "What damages, indemnities, or liability caps apply if a party breaches this contract?", iconType: "shield", badge: "Liability", badgeColor: "amber" },
+    { id: "gen-pay", title: "Delayed Payment or Cure", query: "What cure period or late fee applies if a payment or deliverable is delayed?", iconType: "clock", badge: "Payment & Cure", badgeColor: "sky" },
+    { id: "gen-disp", title: "Dispute & Governing Law", query: "How are disputes resolved and which jurisdiction or arbitration rules apply?", iconType: "check", badge: "Dispute Rights", badgeColor: "emerald" },
+  ];
+
+  for (const fallback of genericDefaults) {
+    if (presets.length >= 4) break;
+    if (!presets.some((p) => p.badge === fallback.badge)) {
+      presets.push(fallback);
+    }
+  }
+
+  return {
+    placeholder: "a party terminates early? / a payment or deliverable is delayed?",
+    presets: presets.slice(0, 4),
+  };
+}
 
 const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [simulation, setSimulation] = useState(null);
+  const [simError, setSimError] = useState("");
   const [selectedPresetId, setSelectedPresetId] = useState(null);
+
+  useEffect(() => {
+    setQuery("");
+    setSimulation(null);
+    setSimError("");
+    setSelectedPresetId(null);
+  }, [documentId]);
+
+  const { placeholder, presets } = buildScenariosForDocument(documentContext);
 
   const handleSimulate = async (scenarioText) => {
     const text = scenarioText || query;
@@ -65,12 +238,14 @@ const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
 
     setLoading(true);
     setSimulation(null);
+    setSimError("");
 
     try {
       const res = await simulateScenario(documentId, text, documentContext);
       setSimulation(res);
     } catch (err) {
       console.error("Simulation error:", err);
+      setSimError(err?.response?.data?.message || err?.message || "Failed to run scenario simulation.");
     } finally {
       setLoading(false);
     }
@@ -121,7 +296,7 @@ const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
 
         {/* Preset Tiles Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-6 pt-5 border-t border-slate-800/80">
-          {PRESET_SCENARIOS.map((preset) => {
+          {presets.map((preset) => {
             const isSelected = selectedPresetId === preset.id;
             return (
               <button
@@ -136,7 +311,7 @@ const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <div className="p-2 rounded-xl bg-slate-950/80 border border-slate-800/80 group-hover:scale-105 transition-transform">
-                      {preset.icon}
+                      {SCENARIO_ICONS[preset.iconType] || SCENARIO_ICONS.shield}
                     </div>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                       preset.badgeColor === "rose" ? "bg-rose-500/10 text-rose-400 border-rose-500/20" :
@@ -176,7 +351,7 @@ const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSimulate()}
-            placeholder="I lose my job and must move out? / landlord refuses to fix AC?"
+            placeholder={placeholder}
             className="w-full bg-slate-950/80 border border-slate-800 rounded-xl py-3 pl-20 pr-4 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition"
           />
         </div>
@@ -215,6 +390,13 @@ const ScenarioSimulator = ({ documentId, documentContext, onSwitchToChat }) => {
           <p className="text-slate-400 text-xs mt-1">
             Evaluating (Event) &rarr; [:TRIGGERS] &rarr; (Clause) and calculating compound risk multipliers.
           </p>
+        </div>
+      )}
+
+      {/* Error Display */}
+      {simError && !loading && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs sm:text-sm">
+          {simError}
         </div>
       )}
 

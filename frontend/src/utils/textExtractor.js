@@ -1,14 +1,22 @@
 import * as pdfjsLib from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth";
 
-// Configure pdfjs worker safely
+// Configure pdfjs worker using Vite-bundled local worker (no external CDN dependency)
 try {
   if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    // Use bundled cdn worker matching the installed version or reliable fallback
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || "4.10.38"}/pdf.worker.min.mjs`;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   }
 } catch (e) {
   console.warn("Could not set pdfjs workerSrc:", e);
+}
+
+function looksLikeRawPdfSyntax(text) {
+  if (!text) return false;
+  const head = text.slice(0, 400);
+  if (/^\s*%PDF-\d+\.\d+/i.test(head)) return true;
+  if (/\b\d+\s+\d+\s+obj\b/.test(head) && /\bendobj\b|\/Type\s*\/|\/Subtype\s*\//.test(head)) return true;
+  return false;
 }
 
 /**
@@ -60,7 +68,7 @@ export async function extractTextFromFile(file) {
     try {
       const arrayBuffer = await file.arrayBuffer();
       const pdfText = await extractPdfWithPdfjs(arrayBuffer);
-      if (pdfText && pdfText.trim().length > 30) {
+      if (pdfText && pdfText.trim().length > 20 && !looksLikeRawPdfSyntax(pdfText)) {
         return {
           text: pdfText.trim(),
           pageCount: 1,
@@ -68,33 +76,39 @@ export async function extractTextFromFile(file) {
         };
       }
     } catch (err) {
-      console.warn("PDF.js extraction failed, falling back to stream scan:", err);
+      console.warn("PDF.js extraction failed:", err);
     }
 
-    // PDF fallback stream scan
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const fallbackText = extractPdfRawStreamFallback(arrayBuffer);
-      if (fallbackText && fallbackText.trim().length > 30) {
-        return {
-          text: fallbackText.trim(),
-          pageCount: 1,
-          extractionMethod: "pdf-stream-fallback",
-        };
-      }
-    } catch (err) {
-      console.warn("PDF stream fallback failed:", err);
-    }
+    return {
+      text: "",
+      pageCount: 1,
+      extractionMethod: "pdf-no-selectable-text",
+    };
   }
 
-  // 4. Fallback for other files (e.g. .doc, .rtf, or unclassified files)
+  // 4. Never attempt raw text decoding on binary Word or image files
+  if (
+    fileName.endsWith(".doc") ||
+    fileName.endsWith(".docx") ||
+    fileName.endsWith(".png") ||
+    fileName.endsWith(".jpg") ||
+    fileName.endsWith(".jpeg") ||
+    file.type.startsWith("image/")
+  ) {
+    return {
+      text: "",
+      pageCount: 1,
+      extractionMethod: "binary-unsupported-client",
+    };
+  }
+
+  // 5. Fallback only for unclassified plain-text files
   try {
     const text = await file.text();
-    if (text && text.trim().length > 20) {
-      // Clean non-printable binary characters
-      const clean = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, " ").replace(/\s+/g, " ");
-      if (clean.length > 30) {
-        return { text: clean.trim(), pageCount: 1, extractionMethod: "generic-text" };
+    if (text && text.trim().length > 20 && !looksLikeRawPdfSyntax(text)) {
+      const clean = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, " ").trim();
+      if (clean.length > 20) {
+        return { text: clean, pageCount: 1, extractionMethod: "generic-text" };
       }
     }
   } catch (err) {
@@ -124,12 +138,17 @@ async function extractPdfWithPdfjs(arrayBuffer) {
     try {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
-      const strings = textContent.items
-        .map((item) => (typeof item.str === "string" ? item.str : ""))
-        .filter(Boolean);
-
-      if (strings.length > 0) {
-        pageTexts.push(strings.join(" "));
+      let pageStr = "";
+      for (const item of textContent.items) {
+        if (typeof item.str !== "string") continue;
+        if (item.str.length > 0) {
+          pageStr += item.str;
+        }
+        pageStr += item.hasEOL ? "\n" : " ";
+      }
+      const cleaned = pageStr.replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+      if (cleaned.length > 0) {
+        pageTexts.push(cleaned);
       }
     } catch (pageErr) {
       console.warn(`Error reading page ${i}:`, pageErr);
@@ -137,48 +156,6 @@ async function extractPdfWithPdfjs(arrayBuffer) {
   }
 
   return pageTexts.join("\n\n");
-}
-
-function extractPdfRawStreamFallback(arrayBuffer) {
-  try {
-    const bytes = new Uint8Array(arrayBuffer);
-    let str = "";
-    // Build an ASCII string from printable characters
-    const len = Math.min(bytes.length, 500000); // 500KB scan cap
-    for (let i = 0; i < len; i++) {
-      const b = bytes[i];
-      if ((b >= 32 && b <= 126) || b === 10 || b === 13 || b === 9) {
-        str += String.fromCharCode(b);
-      } else if (str.length > 0 && str[str.length - 1] !== " ") {
-        str += " ";
-      }
-    }
-
-    // Try finding literal text within parenthesis (Tj or TJ operators)
-    const matches = str.match(/\(([^)]{3,})\)\s*(?:Tj|'|")/g) || [];
-    if (matches.length > 3) {
-      return matches
-        .map((m) => m.replace(/^[\s(]+|[)\s'"]+$/g, ""))
-        .filter((w) => w.length > 2 && !w.includes("\\"))
-        .join(" ");
-    }
-
-    // Fallback: extract continuous natural language word sequences
-    const words = str.match(/[A-Za-z0-9,.;:!?'"()\-]{3,}/g) || [];
-    const legalWords = words.filter(
-      (w) =>
-        !w.startsWith("obj") &&
-        !w.startsWith("endobj") &&
-        !w.startsWith("stream") &&
-        !w.startsWith("xref") &&
-        !w.startsWith("Font") &&
-        !w.startsWith("MediaBox")
-    );
-
-    return legalWords.slice(0, 800).join(" ");
-  } catch {
-    return "";
-  }
 }
 
 function readAsTextFallback(file) {

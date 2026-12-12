@@ -64,9 +64,9 @@ const MOCK_FLASHCARDS_RESPONSE = {
   ],
 };
 
-const { extractTextFromBuffer, analyzeText } = require("./nodeLegalParser");
+const { extractTextFromBuffer, analyzeText, looksLikeRawPdfSyntax } = require("./nodeLegalParser");
 
-const analyzeDocument = async (fileBuffer, fileType, fileName, documentId, persona) => {
+const analyzeDocument = async (fileBuffer, fileType, fileName, documentId, persona, clientExtractedText = "") => {
   // If real AI service is configured and mock is not explicitly forced, attempt it
   if (!USE_MOCK && AI_SERVICE_URL) {
     try {
@@ -87,16 +87,39 @@ const analyzeDocument = async (fileBuffer, fileType, fileName, documentId, perso
   }
 
   // Extract text from the actual fileBuffer and perform legal analysis
+  let rawText = "";
   try {
-    const rawText = await extractTextFromBuffer(fileBuffer, fileType);
-    if (rawText && rawText.length > 30) {
-      return { ...analyzeText(rawText, fileName), persona: persona || null };
-    }
+    rawText = await extractTextFromBuffer(fileBuffer, fileType);
   } catch (parseErr) {
     console.warn("File buffer parsing error:", parseErr);
   }
 
-  return MOCK_ANALYSIS_RESPONSE;
+  // Fallback to client-side extracted text only when buffer extraction yielded nothing and text is clean
+  if ((!rawText || rawText.trim().length <= 30) && typeof clientExtractedText === "string") {
+    const candidate = clientExtractedText.trim();
+    if (candidate.length > 30 && !looksLikeRawPdfSyntax(candidate)) {
+      rawText = candidate;
+    }
+  }
+
+  if (rawText && rawText.trim().length > 30 && !looksLikeRawPdfSyntax(rawText)) {
+    return { ...analyzeText(rawText, fileName), persona: persona || null };
+  }
+
+  const extractionError = new Error(
+    "Could not extract readable text from this file. If it is a scanned PDF or image, please enable the AI OCR service or paste the contract text directly."
+  );
+  extractionError.statusCode = 422;
+  throw extractionError;
+};
+
+const CATEGORY_FLASHCARD_QUESTION = {
+  Termination: (title) => `How can this agreement be terminated or exited (${title})?`,
+  Financial: (title) => `What payments, deposits, or fees apply under "${title}"?`,
+  Liability: (title) => `Who bears liability or indemnification under "${title}"?`,
+  Privacy: (title) => `What confidentiality or data restrictions apply under "${title}"?`,
+  "Intellectual Property": (title) => `Who owns work product or what restrictions apply under "${title}"?`,
+  "Dispute Resolution": (title) => `How and where are disputes resolved under "${title}"?`,
 };
 
 const generateFlashcards = async (analysisResult) => {
@@ -112,10 +135,28 @@ const generateFlashcards = async (analysisResult) => {
   }
 
   const clauses = analysisResult?.clauses || [];
-  const flashcards = clauses.slice(0, 4).map((c) => ({
-    question: `What are my key obligations regarding ${c.title}?`,
-    answer: c.plainExplanation,
-  }));
+  const riskRank = { High: 3, Medium: 2, Low: 1 };
+  const ranked = [...clauses].sort((a, b) => (riskRank[b.riskLevel] || 0) - (riskRank[a.riskLevel] || 0));
+
+  const seenAnswers = new Set();
+  const seenTitles = new Set();
+  const flashcards = [];
+
+  for (const c of ranked) {
+    const answer = (c.plainExplanation || "").trim();
+    const title = (c.title || "this clause").trim();
+    if (!answer || seenAnswers.has(answer.toLowerCase()) || seenTitles.has(title.toLowerCase())) {
+      continue;
+    }
+    seenAnswers.add(answer.toLowerCase());
+    seenTitles.add(title.toLowerCase());
+
+    const questionFn = CATEGORY_FLASHCARD_QUESTION[c.category];
+    const question = questionFn ? questionFn(title) : `What obligations apply under "${title}"?`;
+
+    flashcards.push({ question, answer });
+    if (flashcards.length >= 6) break;
+  }
 
   return { flashcards: flashcards.length > 0 ? flashcards : MOCK_FLASHCARDS_RESPONSE.flashcards };
 };
@@ -136,16 +177,24 @@ const askQuestion = async (documentContext, question, persona, history = []) => 
     }
   }
 
-  const clauses = documentContext?.clauses || MOCK_ANALYSIS_RESPONSE.clauses;
+  const clauses = documentContext?.clauses || [];
   const q = (question || "").toLowerCase();
-  const best = clauses.find((c) =>
-    q.split(/\s+/).some((w) => w.length > 3 && `${c.title} ${c.originalText} ${c.category}`.toLowerCase().includes(w))
-  ) || clauses[0];
+  const tokens = q.split(/\s+/).filter((w) => w.length > 3);
+  let best = clauses[0];
+  let bestScore = -1;
+  for (const c of clauses) {
+    const haystack = `${c.title || ""} ${c.originalText || ""} ${c.category || ""}`.toLowerCase();
+    const score = tokens.reduce((acc, w) => acc + (haystack.includes(w) ? 1 : 0), 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
 
   return {
     answer: best
-      ? `Based on "${best.title}": ${best.plainExplanation}`
-      : "Based on this document, please review the flagged clauses in the Clauses tab for exact terms.",
+      ? `Based on "${best.title}": ${best.plainExplanation}\n\nRelevant clause text: "${(best.originalText || "").slice(0, 350)}${(best.originalText || "").length > 350 ? "..." : ""}"`
+      : "No clauses were found for this document. Please review the uploaded document text.",
   };
 };
 
@@ -166,64 +215,110 @@ const simulateScenario = async (documentContext, scenarioQuery, documentId, pers
   }
 
   const q = (scenarioQuery || "").toLowerCase();
-  const clauses = documentContext?.clauses || MOCK_ANALYSIS_RESPONSE.clauses;
+  const docType = documentContext?.documentType || "Agreement";
+  const docTypeLower = docType.toLowerCase();
+  const isRental = docTypeLower.includes("rental") || (docTypeLower.includes("lease") && !docTypeLower.includes("commercial"));
+  const clauses = documentContext?.clauses || [];
 
-  let event = "Custom Contract Scenario";
-  let severity = "Medium";
-  let financialImpact = "Standard liability terms apply";
-  let compoundRisk = false;
-  let compoundDescription = "";
-  let summaryVerdict = "Based on the agreement clauses, this scenario triggers specific obligations that require careful notice and compliance.";
+  const queryTokens = q.split(/\W+/).filter((w) => w.length > 2);
+  const scored = clauses.map((c) => {
+    const haystack = `${c.title || ""} ${c.originalText || ""} ${c.plainExplanation || ""} ${c.category || ""}`.toLowerCase();
+    let score = queryTokens.reduce((acc, tok) => acc + (haystack.includes(tok) ? 2 : 0), 0);
+
+    if (/(early|leave|move|break|vacate|quit|resign|terminat|cancel|exit)/.test(q) && (c.category === "Termination" || /terminat|notice|cancel|exit/.test(haystack))) score += 5;
+    if (/(pay|late|delay|fee|deposit|refund|invoice|rent|installment|prepay)/.test(q) && (c.category === "Financial" || /payment|fee|deposit|refund|interest|invoice|rent/.test(haystack))) score += 5;
+    if (/(damage|repair|pipe|breach|liab|indemn|outage|defective|claim|sue)/.test(q) && (c.category === "Liability" || /liab|indemn|damag|repair|warranty/.test(haystack))) score += 5;
+    if (/(confidential|secret|disclos|subpoena|privacy|data)/.test(q) && (c.category === "Privacy" || /confidential|disclos|privacy|data|secret/.test(haystack))) score += 5;
+    if (/(compet|ip|invention|side project|work product|ownership)/.test(q) && (c.category === "Intellectual Property" || /intellectual|invention|compete|assignment|work product/.test(haystack))) score += 5;
+    if (/(dispute|arbitrat|court|deadlock|jurisdiction|law)/.test(q) && (c.category === "Dispute Resolution" || /arbitrat|jurisdiction|governing law|dispute/.test(haystack))) score += 5;
+
+    return { clause: c, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const matched = scored.filter((s) => s.score > 0).map((s) => s.clause);
+  const triggeredClauses = matched.length > 0 ? matched.slice(0, 3) : clauses.slice(0, 2);
+  const lead = triggeredClauses[0];
+
+  const isExit = /(early|leave|move out|break|vacate|quit|resign|terminat|cancel|exit)/.test(q);
+  const isFinancial = /(deposit|refund|late|delay|pay|fee|invoice|rent|installment|prepay)/.test(q);
+  const isLiability = /(damage|repair|pipe|breach|liab|indemn|outage|defective|claim|sue)/.test(q);
+  const isConfidentialOrIp = /(confidential|secret|disclos|subpoena|privacy|data|compet|ip|invention|side project|work product)/.test(q);
+  const isDispute = /(dispute|arbitrat|court|deadlock|jurisdiction)/.test(q);
+
+  let event = `Contract Scenario: ${lead?.title || docType}`;
+  let severity = triggeredClauses.some((c) => c.riskLevel === "High") ? "High" : lead?.riskLevel || "Medium";
+  let financialImpact = `Governed by ${lead ? `"${lead.title}"` : docType} obligations and remedies`;
+  let compoundRisk = triggeredClauses.filter((c) => c.riskLevel === "High").length >= 2;
+  let compoundDescription = compoundRisk
+    ? `Multiple high-risk clauses (${triggeredClauses.map((c) => c.title).join(" + ")}) interact in this scenario, amplifying exposure.`
+    : "";
+  let summaryVerdict = lead
+    ? `Under "${lead.title}" in this ${docType}: ${lead.plainExplanation}`
+    : `Based on this ${docType}, evaluate notice requirements and mutual remedies before acting.`;
   let recommendedActions = [
-    "Review the relevant clauses carefully before taking action.",
-    "Provide written communication to create a traceable paper trail.",
-    "Seek mutual written consent if deviating from standard terms.",
+    `Inspect the exact wording of "${lead?.title || "the relevant clause"}" before taking action.`,
+    "Send any notice or cure request in writing to preserve an auditable paper trail.",
+    "Request a written mutual amendment if standard terms create disproportionate risk.",
   ];
 
-  if (q.includes("early") || q.includes("leave") || q.includes("move out") || q.includes("break") || q.includes("vacate") || q.includes("quit")) {
-    event = "Early Lease Termination / Vacating Early";
-    severity = "High";
-    financialImpact = "1 Month Penalty Rent + Forfeiture of Security Deposit if proper notice is withheld";
-    compoundRisk = true;
-    compoundDescription = "Early Termination Clause compounds with Security Deposit retention terms, escalating total financial exposure.";
-    summaryVerdict = "Vacating before maturity triggers the Early Termination penalty clause unless a negotiated replacement or written waiver is agreed.";
+  if (isExit) {
+    event = isRental ? "Early Lease Termination / Vacating Early" : `Early Termination / Exit (${docType})`;
+    financialImpact = isRental
+      ? "Potential early termination fee or deposit deduction depending on notice compliance"
+      : "Notice window obligations, potential kill/cancellation fees, or post-exit restrictions";
+    if (lead) {
+      summaryVerdict = `Exiting this ${docType} early triggers "${lead.title}": ${lead.plainExplanation}`;
+    }
     recommendedActions = [
-      "Serve formal written notice at least 30 days prior to your intended move-out date.",
-      "Request a joint pre-move inspection to agree in writing on property condition.",
-      "Propose finding a qualified replacement tenant to negotiate waiver of the early termination penalty.",
+      "Check the exact advance written notice window required in the termination clause.",
+      "Confirm whether any early exit fee, forfeiture, or post-termination restriction applies.",
+      "Request a written mutual release or transition agreement upon exit.",
     ];
-  } else if (q.includes("deposit") || q.includes("damage") || q.includes("repair") || q.includes("paint") || q.includes("broken") || q.includes("fix")) {
-    event = "Property Damage & Security Deposit Deduction";
-    severity = "Medium";
-    financialImpact = "Minor repairs capped per agreement; major structural repairs remain counterparty liability";
-    compoundRisk = false;
-    compoundDescription = "Maintenance obligations are divided between minor wear and major structural upkeep.";
-    summaryVerdict = "Normal wear and tear cannot be deducted from your deposit; itemized receipts are required for any damage deductions.";
+  } else if (isFinancial) {
+    event = isRental ? "Payment Delay or Security Deposit Dispute" : `Payment, Fee & Cure Scenario (${docType})`;
+    financialImpact = "Potential late fee accrual, interest, withholding, or default cure notice";
+    if (lead) {
+      summaryVerdict = `Regarding payments or fees under "${lead.title}": ${lead.plainExplanation}`;
+    }
     recommendedActions = [
-      "Document all damage with high-resolution timestamped photos before conducting repairs.",
-      "Obtain original tax invoices for any repairs to prevent duplicate deductions.",
-      "Track the statutory deposit return deadline after handover.",
+      "Verify the payment deadline, grace/cure window, and itemized documentation rules in the clause.",
+      "Notify the counterparty in writing before the due date if a delay is anticipated.",
+      "Retain written receipts and settlement records for any contested deductions or fees.",
     ];
-  } else if (q.includes("late") || q.includes("delay") || q.includes("pay") || q.includes("due")) {
-    event = "Delayed Payment & Rent Default";
-    severity = "Medium";
-    financialImpact = "Late fee interest accrual; default notice triggered after grace window";
-    compoundRisk = true;
-    compoundDescription = "Payment delay triggers Default Clause which can compound into expedited termination rights.";
-    summaryVerdict = "Failing to pay on the designated due date gives the counterparty the right to issue a default cure notice.";
+  } else if (isLiability) {
+    event = isRental ? "Property Damage & Repair Responsibility" : `Liability, Damage & Indemnification (${docType})`;
+    financialImpact = "Compensatory damages, defense costs, or repair allocation subject to liability caps";
+    if (lead) {
+      summaryVerdict = `Under "${lead.title}" in this ${docType}: ${lead.plainExplanation}`;
+    }
     recommendedActions = [
-      "Notify the counterparty in writing in advance of the due date detailing the expected payment date.",
-      "Pay partial amount if possible to demonstrate good faith and avert default declaration.",
+      "Document the incident or defect immediately with timestamped records before remediation.",
+      "Check whether an aggregate liability cap or exclusion of indirect damages applies.",
+      "Provide prompt written notice per the contract's claim and cure procedure.",
+    ];
+  } else if (isConfidentialOrIp) {
+    event = `Confidentiality, IP & Restrictive Covenants (${docType})`;
+    financialImpact = "Potential injunctive relief, IP assignment claims, or breach damages";
+    if (lead) {
+      summaryVerdict = `Under "${lead.title}": ${lead.plainExplanation}`;
+    }
+    recommendedActions = [
+      "Check stated carve-outs (prior inventions, public-domain info, or legally compelled disclosure).",
+      "Document independent/pre-existing work and keep strict separation of resources.",
+      "Confirm survival duration and geographic/scope limits of any restrictive covenant.",
+    ];
+  } else if (isDispute) {
+    event = `Dispute Resolution & Governing Law (${docType})`;
+    financialImpact = "Arbitration filing costs, venue travel, and fee-shifting exposure";
+    if (lead) {
+      summaryVerdict = `Disputes under "${lead.title}" follow this provision: ${lead.plainExplanation}`;
+    }
+    recommendedActions = [
+      "Check whether mandatory binding arbitration or a class-action waiver applies.",
+      "Verify the required pre-suit notice, mediation step, and governing venue.",
     ];
   }
-
-  const matchedClauses = clauses.filter((c) => {
-    const text = (c.title + " " + c.plainExplanation + " " + c.category).toLowerCase();
-    if (event.includes("Early") && (text.includes("termination") || text.includes("deposit"))) return true;
-    if (event.includes("Damage") && (text.includes("maintenance") || text.includes("deposit") || text.includes("repair"))) return true;
-    if (event.includes("Delayed") && (text.includes("payment") || text.includes("termination"))) return true;
-    return false;
-  });
 
   return {
     event,
@@ -233,7 +328,7 @@ const simulateScenario = async (documentContext, scenarioQuery, documentId, pers
     compoundDescription,
     summaryVerdict,
     recommendedActions,
-    triggeredClauses: matchedClauses.length > 0 ? matchedClauses : clauses.slice(0, 2),
+    triggeredClauses,
   };
 };
 

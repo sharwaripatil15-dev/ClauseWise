@@ -34,21 +34,20 @@ export const createDocument = async (file, persona = "") => {
     console.warn("[ClauseWise] Text extraction warning:", extErr);
   }
 
-  // 2. Perform deep legal analysis on the real extracted text
-  const analysisResult = analyzeLegalDocument(extractedText, file.name, persona);
-
-  // 3. Attempt backend upload if server is active
+  // 2. Attempt backend upload if server is active
   try {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("extractedText", extractedText);
+    if (extractedText) formData.append("extractedText", extractedText);
     if (persona) formData.append("persona", persona);
     const res = await axiosInstance.post("/documents", formData);
     if (res.data?.document) {
       const serverDoc = res.data.document;
-      // If server returned a meaningful analysis, cache it; otherwise attach our client extraction
       if (!serverDoc.analysisResult || !serverDoc.analysisResult.clauses?.length) {
-        serverDoc.analysisResult = analysisResult;
+        if (!extractedText || extractedText.trim().length <= 30) {
+          throw new Error("Could not extract readable text from this file.");
+        }
+        serverDoc.analysisResult = analyzeLegalDocument(extractedText, file.name, persona);
       }
       serverDoc.rawTextExcerpt = extractedText.slice(0, 3000);
       const local = getLocalDocs();
@@ -56,8 +55,21 @@ export const createDocument = async (file, persona = "") => {
       return serverDoc;
     }
   } catch (err) {
+    // Propagate explicit client/extraction validation errors rather than replacing with fallback text
+    if (err?.response?.status === 400 || err?.response?.status === 422) {
+      throw err;
+    }
     console.warn("[ClauseWise] Backend upload offline or failed; storing real parsed document client-side:", err?.message);
   }
+
+  // 3. Client-side fallback only if real text was extracted from the file
+  if (!extractedText || extractedText.trim().length <= 30) {
+    throw new Error(
+      "Could not extract readable text from this file. If it is a scanned PDF or image, please enable the AI OCR service or paste the contract text directly."
+    );
+  }
+
+  const analysisResult = analyzeLegalDocument(extractedText, file.name, persona);
 
   // 4. Client-side storage of the real analyzed document
   const fileType = file.name.endsWith(".pdf")

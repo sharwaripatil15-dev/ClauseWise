@@ -1,14 +1,70 @@
 import { useState, useEffect, useRef } from "react";
 import { getChatHistory, sendChatMessage } from "../api/chat.api";
 
-const SUGGESTED_QUESTIONS = [
-  "Can the landlord evict me without notice?",
-  "What are the penalties if I terminate early?",
-  "Who is responsible for repairs and maintenance?",
-  "What conditions apply to getting my security deposit back?",
-];
+function buildSuggestedQuestions(documentContext) {
+  const docType = (documentContext?.documentType || "").toLowerCase();
+  const clauses = documentContext?.clauses || [];
 
-const ChatBox = ({ documentId }) => {
+  const questions = [];
+  const topClauses = [...clauses]
+    .sort((a, b) => (b.severityScore || 0) - (a.severityScore || 0))
+    .slice(0, 2);
+
+  for (const clause of topClauses) {
+    if (clause?.title) {
+      questions.push(`What are my exact obligations and risks under "${clause.title}"?`);
+    }
+  }
+
+  if (docType.includes("rental") || (docType.includes("lease") && !docType.includes("commercial"))) {
+    questions.push(
+      "What are the penalties if I terminate early?",
+      "Who is responsible for repairs and maintenance?",
+      "What conditions apply to getting my security deposit back?"
+    );
+  } else if (docType.includes("employment")) {
+    questions.push(
+      "Are there non-compete or post-exit restrictions after leaving?",
+      "Does the employer claim ownership over personal side projects?",
+      "What notice period or severance applies on termination?"
+    );
+  } else if (docType.includes("non-disclosure") || docType.includes("nda")) {
+    questions.push(
+      "How long do confidentiality obligations survive after termination?",
+      "What information is excluded from confidentiality restrictions?",
+      "What remedies or damages apply if a disclosure happens?"
+    );
+  } else if (docType.includes("contractor") || docType.includes("service")) {
+    questions.push(
+      "When does intellectual property transfer to the client?",
+      "What happens if an invoice payment is delayed or a milestone is cancelled?",
+      "What indemnification or liability limits apply?"
+    );
+  } else if (docType.includes("saas") || docType.includes("software") || docType.includes("terms") || docType.includes("privacy")) {
+    questions.push(
+      "Does this auto-renew and what is the cancellation deadline?",
+      "Can the provider unilaterally change pricing or terms?",
+      "How is liability capped for outages or data loss?"
+    );
+  } else if (docType.includes("loan") || docType.includes("promissory")) {
+    questions.push(
+      "Is there a grace period before late fees or default interest apply?",
+      "Are there penalties for early repayment of the loan?",
+      "What triggers default acceleration or collateral enforcement?"
+    );
+  } else {
+    questions.push(
+      "What notice period or penalties apply if either party terminates early?",
+      "Where are liability caps, indemnities, or payment deadlines defined?",
+      "How are disputes resolved and which governing law applies?"
+    );
+  }
+
+  return [...new Set(questions)].slice(0, 4);
+}
+
+const ChatBox = ({ documentId, documentContext }) => {
+  const suggestedQuestions = buildSuggestedQuestions(documentContext);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -88,7 +144,7 @@ const ChatBox = ({ documentId }) => {
 
             {/* Suggested Starter Chips */}
             <div className="flex flex-wrap justify-center gap-2 max-w-md mx-auto">
-              {SUGGESTED_QUESTIONS.map((q, idx) => (
+              {suggestedQuestions.map((q, idx) => (
                 <button
                   key={idx}
                   onClick={() => handleSend(q)}
@@ -128,7 +184,7 @@ const ChatBox = ({ documentId }) => {
           <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider shrink-0">
             Quick Ask:
           </span>
-          {SUGGESTED_QUESTIONS.slice(0, 2).map((q, idx) => (
+          {suggestedQuestions.slice(0, 2).map((q, idx) => (
             <button
               key={idx}
               onClick={() => handleSend(q)}

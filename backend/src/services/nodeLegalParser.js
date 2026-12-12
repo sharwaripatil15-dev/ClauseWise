@@ -1,4 +1,4 @@
-const pdfParse = require("pdf-parse");
+const { PDFParse } = require("pdf-parse");
 const mammoth = require("mammoth");
 
 const DOC_TYPE_RULES = [
@@ -52,32 +52,142 @@ const RISK_SIGNALS = [
   { pattern: /\b(?:waives?\s+(?:all\s+)?right|class\s+action\s+waiver|binding\s+arbitration)\b/i, severity: 22, note: "Mandatory arbitration and class action waiver." },
 ];
 
+function isBinaryBuffer(fileBuffer) {
+  if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) return false;
+  const head = fileBuffer.subarray(0, 8);
+  const headAscii = head.toString("ascii");
+  if (headAscii.startsWith("%PDF-")) return true;
+  if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) return true; // ZIP / DOCX
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return true; // PNG
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return true; // JPEG
+  if (headAscii.startsWith("GIF8")) return true;
+
+  // Check for null bytes or high proportion of non-printable control characters
+  const sampleLen = Math.min(fileBuffer.length, 512);
+  let nonText = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = fileBuffer[i];
+    if (b === 0) return true;
+    if (b < 9 || (b > 13 && b < 32)) nonText++;
+  }
+  return nonText / sampleLen > 0.1;
+}
+
+function looksLikeRawPdfSyntax(text) {
+  if (!text) return false;
+  const head = text.slice(0, 400);
+  if (/^\s*%PDF-\d+\.\d+/i.test(head)) return true;
+  if (/\b\d+\s+\d+\s+obj\b/.test(head) && /\bendobj\b|\/Type\s*\/|\/Subtype\s*\//.test(head)) return true;
+  return false;
+}
+
 async function extractTextFromBuffer(fileBuffer, fileType) {
   const ft = (fileType || "").toLowerCase();
+  const isPdfHeader = Buffer.isBuffer(fileBuffer) && fileBuffer.subarray(0, 5).toString("ascii") === "%PDF-";
+
   try {
-    if (ft.includes("pdf")) {
-      const data = await pdfParse(fileBuffer);
-      if (data?.text && data.text.trim().length > 30) {
-        return data.text.trim();
+    if (ft.includes("pdf") || isPdfHeader) {
+      const parser = new PDFParse({ data: fileBuffer });
+      try {
+        const data = await parser.getText({ pageJoiner: "" });
+        const extracted = (data?.text || "").trim();
+        if (extracted.length > 20 && !looksLikeRawPdfSyntax(extracted)) {
+          return extracted;
+        }
+      } finally {
+        await parser.destroy().catch(() => {});
       }
-    } else if (ft.includes("docx") || ft.includes("word")) {
+      return "";
+    }
+
+    if (ft.includes("docx") || ft.includes("word")) {
       const result = await mammoth.extractRawText({ buffer: fileBuffer });
-      if (result?.value && result.value.trim().length > 30) {
-        return result.value.trim();
+      const extracted = (result?.value || "").trim();
+      if (extracted.length > 20) {
+        return extracted;
       }
+      return "";
+    }
+
+    if (ft.includes("image")) {
+      return "";
     }
   } catch (err) {
     console.warn("Buffer extraction error:", err.message);
+    return "";
   }
 
-  // Fallback to UTF-8
+  // Only decode as UTF-8 when the buffer is genuinely plain text (never binary PDF/DOCX/images)
+  if (isBinaryBuffer(fileBuffer)) {
+    return "";
+  }
+
   try {
-    const raw = fileBuffer.toString("utf-8");
-    const clean = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, " ").replace(/\s+/g, " ");
-    return clean.trim();
+    const raw = fileBuffer.toString("utf-8").replace(/^\uFEFF/, "");
+    const clean = raw.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    return looksLikeRawPdfSyntax(clean) ? "" : clean;
   } catch {
     return "";
   }
+}
+
+function segmentIntoClauses(text) {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  const parts = normalized.split(/(?:\n\s*\n|\n(?=(?:\d{1,2}(?:\.\d{1,2})*[\.\)]|\b(?:Section|Article|Clause|Paragraph|Part)\s+[0-9IVXLCDM]+[:\.]?|[A-Z][A-Z\s]{3,30}:))\b)/i);
+  const cleanChunks = parts.map((p) => p.trim()).filter((p) => p.length > 35);
+
+  if (cleanChunks.length >= 2) {
+    return cleanChunks.slice(0, 20);
+  }
+
+  // Fallback for single-newline or continuous text PDFs: split on lines or group sentences cleanly
+  const lineParts = normalized.split(/\n+/).map((p) => p.trim()).filter((p) => p.length > 35);
+  if (lineParts.length >= 2) {
+    return lineParts.slice(0, 20);
+  }
+
+  const sentences = normalized.match(/[^.!?]+[.!?]+/g) || [normalized];
+  const grouped = [];
+  for (let i = 0; i < sentences.length; i += 2) {
+    const chunk = sentences.slice(i, i + 2).join(" ").trim();
+    if (chunk.length > 30) grouped.push(chunk);
+  }
+  return (grouped.length > 0 ? grouped : [normalized]).slice(0, 20);
+}
+
+function extractClauseSummarySentence(chunk) {
+  const cleaned = (chunk || "")
+    .replace(/^(?:(?:\d{1,2}(?:\.\d{1,2})*[\.\)]|\b(?:Section|Article|Clause|Paragraph|Part)\s+[0-9IVXLCDM]+[:\.]?)\s*)/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sentences = cleaned.match(/[^.!?]+[.!?]+/g) || [cleaned];
+  const obligationSentence = sentences.find((s) =>
+    /\b(?:shall|must|agrees?|will|may not|prohibited|liable|payable|refund|terminate|notice|confidential|indemnify|warrant)\b/i.test(s)
+  );
+  const chosen = (obligationSentence || sentences[0] || cleaned).trim();
+  if (chosen.length <= 240) return chosen;
+  return chosen.slice(0, 237).replace(/\s+\S*$/, "") + "...";
+}
+
+function buildClauseTitle(chunk, category, idx) {
+  const headingMatch = chunk.match(/^(?:(?:\d{1,2}(?:\.\d{1,2})*[\.\)]|\b(?:Section|Article|Clause)\s+[0-9IVXLCDM]+[:\.]?)\s*)([A-Za-z0-9\s,&/\-]{3,50})(?::|\.|\n|-)/i);
+  if (headingMatch && headingMatch[1].trim().length > 3) {
+    return headingMatch[1].trim();
+  }
+  const colonMatch = chunk.match(/^([A-Z][A-Za-z0-9\s,&/\-]{3,45}):/);
+  if (colonMatch && colonMatch[1].trim().length > 3) {
+    return colonMatch[1].trim();
+  }
+  const lower = chunk.toLowerCase();
+  if (lower.includes("non-compete") || lower.includes("competing")) return "Non-Compete Restrictions";
+  if (lower.includes("security deposit")) return "Security Deposit Terms";
+  if (lower.includes("early termination") || lower.includes("terminate")) return "Termination & Notice";
+  if (lower.includes("confidential") || lower.includes("trade secret")) return "Confidentiality Obligations";
+  if (lower.includes("indemnif") || lower.includes("hold harmless")) return "Indemnification & Liability";
+  if (lower.includes("intellectual property") || lower.includes("invention") || lower.includes("work made for hire")) return "Intellectual Property Rights";
+  if (lower.includes("arbitration") || lower.includes("governing law") || lower.includes("jurisdiction")) return "Dispute & Governing Law";
+  if (lower.includes("payment") || lower.includes("invoice") || lower.includes("fee") || lower.includes("salary")) return "Payment & Fee Terms";
+  return category !== "General" ? `${category} Provision` : `Clause ${idx + 1}`;
 }
 
 function analyzeText(rawText, fileName) {
@@ -99,19 +209,21 @@ function analyzeText(rawText, fileName) {
   }
 
   // 2. Chunks
-  const normalized = text.replace(/\r\n/g, "\n");
-  const parts = normalized.split(/(?:\n\s*\n|\n(?=(?:\d{1,2}(?:\.\d{1,2})*[\.\)]|\b(?:Section|Article|Clause)\s+[0-9IVXLCDM]+[:\.]?))\b)/i);
-  const cleanChunks = parts.map((p) => p.trim().replace(/\s+/g, " ")).filter((p) => p.length > 35);
-  const chunks = cleanChunks.length >= 2 ? cleanChunks.slice(0, 16) : [text.slice(0, 1000)];
+  const chunks = segmentIntoClauses(text);
+  const moneyRe = /(?:₹|Rs\.?|INR|\$|USD|€|EUR|£|GBP)\s?[\d,]+(?:\.\d+)?/gi;
+  const durRe = /\b\d+\s*(?:business\s+)?(?:calendar\s+)?(?:day|days|week|weeks|month|months|year|years)\b/gi;
+  const pctRe = /\b\d+(?:\.\d+)?%/g;
 
   // 3. Process clauses
   const clauses = chunks.map((chunk, idx) => {
     let category = "General";
+    let bestCatScore = 0;
     const cl = chunk.toLowerCase();
     for (const [cat, kws] of Object.entries(CATEGORY_DEFINITIONS)) {
-      if (kws.some((kw) => cl.includes(kw))) {
+      const score = kws.reduce((acc, kw) => acc + (cl.includes(kw) ? 1 : 0), 0);
+      if (score > bestCatScore) {
+        bestCatScore = score;
         category = cat;
-        break;
       }
     }
 
@@ -126,19 +238,34 @@ function analyzeText(rawText, fileName) {
     severityScore = Math.min(severityScore, 95);
     const riskLevel = severityScore >= 68 ? "High" : severityScore >= 42 ? "Medium" : "Low";
 
-    let title = `${category} Terms`;
-    const headingMatch = chunk.match(/^(?:(?:\d{1,2}[\.\)]|\b(?:Section|Article|Clause)\s+\d+[:\.]?)\s*)([A-Za-z\s,\-]{3,45})/i);
-    if (headingMatch && headingMatch[1].trim().length > 3) {
-      title = headingMatch[1].trim();
+    const title = buildClauseTitle(chunk, category, idx);
+    const clauseAmounts = [...new Set(chunk.match(moneyRe) || [])].slice(0, 3);
+    const clauseDurations = [...new Set(chunk.match(durRe) || [])].slice(0, 3);
+    const clausePcts = [...new Set(chunk.match(pctRe) || [])].slice(0, 2);
+
+    const explanationParts = [];
+    if (notes.length > 0) {
+      explanationParts.push(notes[0]);
+    }
+    const summarySentence = extractClauseSummarySentence(chunk);
+    if (summarySentence) {
+      explanationParts.push(notes.length > 0 ? `Clause states: "${summarySentence}"` : summarySentence);
+    }
+    if (clauseDurations.length > 0) {
+      explanationParts.push(`Timeline: ${clauseDurations.join(", ")}.`);
+    }
+    if (clauseAmounts.length > 0) {
+      explanationParts.push(`Amounts: ${clauseAmounts.join(", ")}.`);
+    }
+    if (clausePcts.length > 0) {
+      explanationParts.push(`Rates: ${clausePcts.join(", ")}.`);
     }
 
-    const plainExplanation = notes.length > 0
-      ? notes[0] + " Review whether bilateral notice and reasonable mitigation terms apply."
-      : `This clause governs ${category.toLowerCase()} covenants and operational compliance standards.`;
+    const plainExplanation = explanationParts.join(" ").trim() || `Review "${title}" carefully in the original clause text.`;
 
     return {
       title,
-      originalText: chunk.slice(0, 800),
+      originalText: chunk.slice(0, 3000),
       plainExplanation,
       category,
       riskLevel,
@@ -195,8 +322,6 @@ function analyzeText(rawText, fileName) {
   );
 
   // 6. Entities summary (amounts & durations)
-  const moneyRe = /(?:₹|Rs\.?|INR|\$|USD)\s?[\d,]+(?:\.\d+)?/gi;
-  const durRe = /\b\d+\s*(?:day|days|month|months|year|years)\b/gi;
   const amounts = [...new Set(text.match(moneyRe) || [])].slice(0, 12);
   const durations = [...new Set(text.match(durRe) || [])].slice(0, 12);
 
@@ -213,4 +338,5 @@ function analyzeText(rawText, fileName) {
 module.exports = {
   extractTextFromBuffer,
   analyzeText,
+  looksLikeRawPdfSyntax,
 };

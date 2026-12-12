@@ -442,7 +442,10 @@ const Analysis = () => {
                   </svg>
                 </div>
                 <div className="flex-1 text-xs text-slate-300 leading-relaxed">
-                  <span className="text-white font-semibold">Recommended Negotiation Action:</span> Look closely at the early termination notice requirements and repair caps flagged in the clauses section before initialing.
+                  <span className="text-white font-semibold">Recommended Negotiation Action:</span>{" "}
+                  {clauses.length > 0
+                    ? `Review "${(clauses.find((c) => c.riskLevel?.toLowerCase() === "high") || clauses[0]).title}" and other flagged clauses in this ${result.documentType || "agreement"} before signing.`
+                    : `Review the key obligations and termination terms in this ${result.documentType || "agreement"} before signing.`}
                 </div>
                 <button
                   onClick={() => {
@@ -792,7 +795,7 @@ const Analysis = () => {
                       {/* Expandable Original Legal Text Drawer */}
                       {isExpanded && (
                         <div className="mt-4 pt-4 border-t border-slate-800/80 animate-in fade-in duration-200">
-                          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/90 font-mono text-xs text-slate-400 leading-relaxed">
+                          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/90 font-mono text-xs text-slate-400 leading-relaxed whitespace-pre-wrap">
                             <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block mb-1">
                               Original Legal Verbatim:
                             </span>
@@ -858,7 +861,7 @@ const Analysis = () => {
         {/* CHAT TAB */}
         {activeTab === "Chat" && (
           <div className="max-w-3xl mx-auto">
-            <ChatBox documentId={id} />
+            <ChatBox documentId={id} documentContext={result} />
           </div>
         )}
       </div>

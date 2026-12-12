@@ -17,9 +17,15 @@ const createDocument = async (req, res, next) => {
     }
 
     const fileName = req.file.originalname;
-    const fileType = req.file.mimetype.includes("pdf") ? "pdf"
-      : req.file.mimetype.includes("image") ? "image" : "docx";
+    const mime = (req.file.mimetype || "").toLowerCase();
+    const lowerName = (fileName || "").toLowerCase();
+    const fileType =
+      mime.includes("pdf") || lowerName.endsWith(".pdf") ? "pdf"
+      : mime.includes("image") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(lowerName) ? "image"
+      : mime.includes("text") || /\.(txt|md|csv|rtf)$/i.test(lowerName) ? "txt"
+      : "docx";
     const persona = req.body.persona || req.user.persona || undefined;
+    const clientExtractedText = typeof req.body.extractedText === "string" ? req.body.extractedText : "";
 
     const document = await Document.create({
       userId: req.user._id,
@@ -28,13 +34,20 @@ const createDocument = async (req, res, next) => {
       status: "processing",
     });
 
-    const analysisResult = await analyzeDocument(
-      req.file.buffer,
-      fileType,
-      fileName,
-      document._id.toString(),
-      persona
-    );
+    let analysisResult;
+    try {
+      analysisResult = await analyzeDocument(
+        req.file.buffer,
+        fileType,
+        fileName,
+        document._id.toString(),
+        persona,
+        clientExtractedText
+      );
+    } catch (analysisErr) {
+      await document.deleteOne().catch(() => {});
+      throw analysisErr;
+    }
     const flashcardsResult = await generateFlashcards(analysisResult);
 
     document.analysisResult = { ...analysisResult, ...flashcardsResult };

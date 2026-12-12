@@ -222,7 +222,7 @@ function inferDocType(text, fileName) {
 }
 
 function segmentIntoClauses(rawText) {
-  const normalized = rawText.replace(/\r\n/g, "\n");
+  const normalized = rawText.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 
   // Split on numbered headers e.g. "1.", "1.1", "Section 2:", "Article IV", "Clause 3" or double newlines
   const parts = normalized.split(
@@ -230,7 +230,7 @@ function segmentIntoClauses(rawText) {
   );
 
   const clean = parts
-    .map((p) => p.trim().replace(/\s+/g, " "))
+    .map((p) => p.trim())
     .filter((p) => p.length > 35 && !p.toLowerCase().startsWith("page ") && !p.toLowerCase().includes("all rights reserved"));
 
   if (clean.length >= 3) {
@@ -270,7 +270,7 @@ function processClause(textChunk, index, docType) {
   return {
     id: `clause-${index + 1}`,
     title,
-    originalText: textChunk.slice(0, 900),
+    originalText: textChunk.slice(0, 3000),
     plainExplanation,
     category,
     riskLevel,
@@ -370,44 +370,46 @@ function detectRiskLevel(text, category) {
   return { riskLevel, severityScore: score, detectedNotes };
 }
 
+function extractClauseSummarySentence(textChunk) {
+  const cleaned = (textChunk || "")
+    .replace(/^(?:(?:\d{1,2}(?:\.\d{1,2})*[\.\)]|\b(?:Section|Article|Clause|Paragraph|Part)\s+[0-9IVXLCDM]+[:\.]?)\s*)/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sentences = cleaned.match(/[^.!?]+[.!?]+/g) || [cleaned];
+  const obligation = sentences.find((s) =>
+    /\b(?:shall|must|agrees?|will|may not|prohibited|liable|payable|refund|terminate|notice|confidential|indemnify|warrant)\b/i.test(s)
+  );
+  const chosen = (obligation || sentences[0] || cleaned).trim();
+  if (chosen.length <= 240) return chosen;
+  return chosen.slice(0, 237).replace(/\s+\S*$/, "") + "...";
+}
+
 function generateExplanation(title, category, riskLevel, notes, amounts, durations, percentages, textChunk) {
   const parts = [];
 
   if (notes.length > 0) {
     parts.push(notes[0]);
-  } else {
-    if (category === "Termination") {
-      parts.push("This clause defines the procedures and consequences of ending the agreement.");
-    } else if (category === "Financial") {
-      parts.push("This clause specifies your monetary obligations, billing schedules, and potential fee liabilities.");
-    } else if (category === "Liability") {
-      parts.push("This clause allocates legal responsibility and potential damages between the contracting parties.");
-    } else if (category === "Privacy") {
-      parts.push("This clause mandates non-disclosure and safeguards sensitive proprietary records and personal information.");
-    } else if (category === "Intellectual Property") {
-      parts.push("This clause defines who retains ownership rights over work products, code, and inventions.");
-    } else if (category === "Dispute Resolution") {
-      parts.push("This clause establishes the formal legal forum and choice of law in the event of a dispute.");
-    } else {
-      parts.push("This clause governs general operational obligations under this contract.");
-    }
   }
 
-  // Detail entities
+  const summarySentence = extractClauseSummarySentence(textChunk);
+  if (summarySentence) {
+    parts.push(notes.length > 0 ? `Clause states: "${summarySentence}"` : summarySentence);
+  } else {
+    parts.push(`This clause governs ${category.toLowerCase()} obligations under "${title}".`);
+  }
+
   if (durations.length > 0) {
-    parts.push(`Key timeline specified: ${durations.join(", ")}.`);
+    parts.push(`Timeline: ${durations.join(", ")}.`);
   }
   if (amounts.length > 0) {
-    parts.push(`Financial benchmark mentioned: ${amounts.join(", ")}.`);
+    parts.push(`Amounts: ${amounts.join(", ")}.`);
   }
   if (percentages.length > 0) {
-    parts.push(`Percentage rate stipulated: ${percentages.join(", ")}.`);
+    parts.push(`Rates: ${percentages.join(", ")}.`);
   }
 
   if (riskLevel === "High") {
-    parts.push("Advisory: This term presents significant one-sided exposure. We strongly recommend seeking bilateral revision before signing.");
-  } else if (riskLevel === "Medium") {
-    parts.push("Note: Standard term, but verify whether reciprocal rights or reasonable cure notices are granted.");
+    parts.push("Advisory: High-exposure term; review before signing.");
   }
 
   return parts.join(" ");
@@ -537,56 +539,36 @@ function generateDynamicSummary(docType, clauses, overallScore) {
   return summary;
 }
 
-function generateContextualFlashcards(clauses, docType) {
+function generateContextualFlashcards(clauses) {
   const flashcards = [];
+  const seenAnswers = new Set();
+  const seenTitles = new Set();
+  const riskRank = { High: 3, Medium: 2, Low: 1 };
+  const ranked = [...clauses].sort((a, b) => (riskRank[b.riskLevel] || 0) - (riskRank[a.riskLevel] || 0));
 
-  const termClause = clauses.find((c) => c.category === "Termination");
-  if (termClause) {
-    flashcards.push({
-      question: "How can this contract be terminated or cancelled?",
-      answer: termClause.plainExplanation,
-    });
-  }
+  const categoryQuestions = {
+    Termination: (t) => `How can this contract be terminated or cancelled (${t})?`,
+    Financial: (t) => `What financial liabilities, payments, or fees apply under "${t}"?`,
+    Liability: (t) => `What legal liabilities or indemnities apply under "${t}"?`,
+    Privacy: (t) => `What are the confidentiality and data obligations under "${t}"?`,
+    "Intellectual Property": (t) => `Who retains IP rights or what restrictions apply under "${t}"?`,
+    "Dispute Resolution": (t) => `Where and how are legal disputes resolved under "${t}"?`,
+  };
 
-  const finClause = clauses.find((c) => c.category === "Financial");
-  if (finClause) {
+  for (const c of ranked) {
+    const answer = (c.plainExplanation || "").trim();
+    const title = (c.title || "this clause").trim();
+    if (!answer || seenAnswers.has(answer.toLowerCase()) || seenTitles.has(title.toLowerCase())) {
+      continue;
+    }
+    seenAnswers.add(answer.toLowerCase());
+    seenTitles.add(title.toLowerCase());
+    const qFn = categoryQuestions[c.category];
     flashcards.push({
-      question: "What financial liabilities or penalty fees are stipulated?",
-      answer: finClause.plainExplanation,
+      question: qFn ? qFn(title) : `What are the obligations under "${title}"?`,
+      answer,
     });
-  }
-
-  const liabClause = clauses.find((c) => c.category === "Liability" || c.category === "Intellectual Property");
-  if (liabClause) {
-    flashcards.push({
-      question: "What legal liabilities or restrictive covenants apply to me?",
-      answer: liabClause.plainExplanation,
-    });
-  }
-
-  const privClause = clauses.find((c) => c.category === "Privacy");
-  if (privClause) {
-    flashcards.push({
-      question: "What are my confidentiality and non-disclosure obligations?",
-      answer: privClause.plainExplanation,
-    });
-  }
-
-  const dispClause = clauses.find((c) => c.category === "Dispute Resolution");
-  if (dispClause) {
-    flashcards.push({
-      question: "Where and how are legal disputes resolved?",
-      answer: dispClause.plainExplanation,
-    });
-  }
-
-  // Ensure at least 3 flashcards
-  while (flashcards.length < 3 && clauses.length > flashcards.length) {
-    const nextClause = clauses[flashcards.length];
-    flashcards.push({
-      question: `What are the obligations under "${nextClause.title}"?`,
-      answer: nextClause.plainExplanation,
-    });
+    if (flashcards.length >= 6) break;
   }
 
   return flashcards;

@@ -80,7 +80,11 @@ const Upload = () => {
       navigate(`/documents/${document._id}`);
     } catch (err) {
       console.error(err);
-      setError("Something went wrong while uploading. Please try again.");
+      setError(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Something went wrong while uploading. Please try again."
+      );
       setAnalyzing(false);
     }
   };
