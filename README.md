@@ -1,39 +1,77 @@
 # ClauseWise
 
-**ClauseWise** is an AI- and knowledge-graph-powered contract intelligence platform that turns dense legal agreements (leases, employment contracts, NDAs, loan agreements, terms of service, and privacy policies) into plain-English explanations, multi-dimensional risk scores, interactive knowledge graphs, what-if simulations, and negotiation counter-offers.
+**ClauseWise** is an AI- and knowledge-graph-powered contract intelligence platform built to help everyday users—tenants, students, employees, freelancers, parents, investors, small business owners, and senior citizens—understand legal agreements before signing them. It turns dense PDFs, Word documents, and scanned contracts into plain-English explanations, multi-dimensional risk scores, interactive knowledge graphs, what-if simulations, side-by-side comparisons, and negotiation counter-offers.
 
-Built around the **Multi-Dimensional Consumer Impact Scoring Framework (MCISF)**, ClauseWise models clauses, risk dimensions, compound clause interactions, signing personas, and real-world events inside a Neo4j property graph (with automatic in-memory and built-in parser fallbacks so demos never fail offline).
+Built around the **Multi-Dimensional Consumer Impact Scoring Framework (MCISF)**, ClauseWise models clauses, impact dimensions, compound clause interactions, signing personas, and real-world events inside a **Neo4j** property graph—backed by deterministic in-memory Python and Node/client fallbacks so analysis works reliably even offline or without GPU/LLM API keys.
+
+---
+
+## Problem Statement & Aim
+
+People routinely sign rental leases, loan contracts, employment offers, freelance agreements, admission forms, insurance policies, and app terms of service without understanding hidden liabilities or interacting traps. Existing legal-NLP tools are typically built for lawyers or enterprise CLM teams, extract clauses without plain-language explanations, or score clauses in isolation.
+
+**ClauseWise bridges this gap** by:
+1. Extracting text from digital `.pdf`, `.docx`, `.txt`, and scanned image (`.png`, `.jpg`) documents (with Tesseract OCR fallback).
+2. Segmenting contracts into clauses, classifying each across 11 legal categories, and extracting monetary figures and timelines.
+3. Explaining every clause in clear, plain English with traceable risk flags.
+4. Computing persona-weighted **0–100 MCISF risk scores** across multiple impact dimensions and flagging **compound risk pairs** (e.g., *auto-renewal + non-refundable*) via a knowledge graph.
+5. Providing document-scoped Q&A, risk-ranked flashcards, what-if scenario simulation, contract version comparison, and ready-to-send negotiation counter-offers.
 
 ---
 
 ## Key Features
 
-- **Multi-Format Ingestion & OCR**: Upload `.pdf`, `.docx`, or scanned images (`.png`, `.jpg`). Extracts digital text via `pdfplumber` / `python-docx` and falls back to Tesseract OCR (`pytesseract` + `pdf2image`) for scanned PDFs and images.
-- **Persona-Weighted Risk Matrix**: Scores contracts across MCISF impact dimensions (`Financial Risk`, `Privacy Risk`, `Legal Restriction`, `Consumer Flexibility`, `Transparency`, `Time Commitment`, `Security Risk`, `Termination Risk`, `Liability Risk`) weighted by your signing persona (`Tenant`, `Employee`, `Student`, `Freelancer`, `Small Business Owner`, `Investor`, `Parent`, `Senior Citizen`).
-- **Compound Risk Detection**: Identifies interacting clauses across a contract (e.g., `auto_renewal` + `non_refundable`, `unilateral_change` + `waiver_of_rights`, `long_lockin` + `penalty_fee`) that amplify total exposure.
-- **Missing Safeguards & Protection Gap Detector**: Flags critical protective clauses *absent* from the contract based on its document type (e.g., missing security deposit return timeline, landlord entry notice, cure period, or personal-time IP carve-out).
-- **Key Figures & Timelines Extraction**: Aggregates monetary amounts and notice/lock-in timeframes detected across clauses.
-- **360° Circular Knowledge Graph**: Interactive SVG radial network mapping `Document → Category → Clause → Impact` nodes with glowing `COMPOUNDS_WITH` interior chords and node inspection drawers.
-- **Interactive "What-If" Scenario Sandbox**: Simulates real-world events (early lease exit, late payment, property damage, warranty claims) via `Event → [:TRIGGERS] → Clause` graph traversal.
-- **Live Risk Re-Scoring ("Simulate Fix")**: Toggle individual risky clauses as mitigated in the Clauses view to preview recalculated risk scores in real time.
-- **Negotiation Counter-Offer & Email Drafter**: Generates flaw analyses, balanced replacement clauses, legal rationales, and ready-to-send emails in **Collaborative** or **Firm** tones.
-- **Context-Aware Q&A Chat & Interactive Flashcards**: Persisted multi-turn chat scoped per document in MongoDB, plus 3D flip flashcards summarizing key obligations.
-- **Executive Audit Report Export**: Generates clean Light or Dark-themed multi-page PDF reports via `html2pdf.js` or browser print.
+- **Multi-Format Ingestion & OCR**: Upload `.pdf`, `.docx`, `.txt`, or scanned images (`.png`, `.jpg`). Extracts digital text via `pdfplumber` / `python-docx` and falls back to Tesseract OCR (`pytesseract` + `pdf2image`) for scanned pages, alongside client-side extraction (`pdfjs-dist`, `mammoth`).
+- **MCISF Persona-Weighted Risk Matrix**: Evaluates risk across multi-dimensional consumer impact categories (`Financial Risk`, `Privacy Risk`, `Legal Restriction`, `Consumer Flexibility`, `Transparency`, `Time Commitment`, `Security Risk`, plus `Termination Risk` and `Liability Risk` views) weighted by your signing persona (`Student`, `Tenant`, `Employee`, `Parent`, `Investor`, `Freelancer`, `Small Business Owner`, `Senior Citizen`).
+- **Compound Risk Detection (Neo4j Graph)**: Detects interacting clause flags across a contract (`auto_renewal + no_reminder`, `auto_renewal + non_refundable`, `non_refundable + penalty_fee`, `data_sale + waiver_of_rights`, `unilateral_change + waiver_of_rights`, `long_lockin + penalty_fee`) that amplify total exposure.
+- **Missing Safeguards & Protection Gap Detector**: Flags critical protective clauses *absent* from the contract based on its inferred document type (e.g., missing security deposit return timeline, landlord entry notice, written cure period, or liability cap).
+- **Key Figures & Timelines Extraction**: Aggregates monetary amounts (`₹`, `Rs.`, `INR`, `$`, `USD`) and durations/notice periods across clauses.
+- **Interactive Knowledge Graph**: Visualizes `Document → Clause → Impact` relationships alongside `COMPOUNDS_WITH` interactions and node inspection details.
+- **Interactive "What-If" Scenario Sandbox**: Simulates real-world events (canceling a subscription, missing a payment, early lease/contract exit, requesting a refund, warranty claims, disputes) via `Event → [:TRIGGERS] → Clause` traversal.
+- **Live Risk Re-Scoring ("Simulate Fix")**: Toggle individual risky clauses as mitigated in the Clauses tab to preview recalculated overall and dimension scores in real time.
+- **Negotiation Counter-Offer & Email Drafter**: Generates flaw analyses, balanced replacement clauses, legal rationales, and ready-to-send negotiation emails in **Collaborative** or **Firm** tones.
+- **Document-Scoped Q&A Chatbot & Flashcards**: Persisted multi-turn chat grounded strictly in the uploaded contract (stored in MongoDB), plus 3D flip flashcards prioritizing the highest-risk clause categories first.
+- **Side-by-Side Contract Comparison (`/compare`)**: Compare two contract versions (e.g., initial draft vs. negotiated revision) to inspect risk deltas and clause-level changes.
+- **Executive Audit Report Export**: Generates Light or Dark-themed multi-page PDF audit reports via `html2pdf.js` or browser print.
 
 ---
 
-## Architecture
+## System Architecture
+
+ClauseWise uses a **Three-Tier Architecture** with Firebase authentication, MongoDB persistence, and a FastAPI + Neo4j AI service:
 
 ```mermaid
 flowchart LR
-    FE["Frontend (React + Vite :5173)"] -->|REST + Firebase ID Token| BE["Backend API (Node + Express :5000)"]
-    FE -.->|Firebase Auth| FB["Firebase Authentication"]
-    BE -->|Persist Docs, Users & Chat| MDB[("MongoDB")]
-    BE -->|Verify Tokens| FB
-    BE -->|HTTP /analyze, /chat, /scenario, /counter-offer, /rescore| AI["AI Service (FastAPI :8000)"]
-    AI -->|Cypher Graph Traversal| NEO[("Neo4j Aura / DB")]
+    FE["Tier 1: Frontend (React 19 + Vite :5173)"] -->|HTTPS + Firebase ID Token| BE["Tier 2: Backend API (Node + Express :5000)"]
+    FE -.->|Auth & Token| FB["Firebase Authentication"]
+    BE -->|Persist Users, Docs & Chat| MDB[("MongoDB")]
+    BE -->|Verify ID Token| FB
+    BE -->|REST /analyze, /chat, /scenario, /counter-offer, /rescore| AI["Tier 3: AI Service (Python + FastAPI :8000)"]
+    AI -->|Cypher Traversal| NEO[("Neo4j Knowledge Graph")]
+    AI -->|Fallback Rules| PYMEM["In-Memory MCISF Engine"]
     AI -->|OCR / Parsing| OCR["pdfplumber / python-docx / Tesseract"]
 ```
+
+---
+
+## MCISF Scoring & Knowledge Graph Model
+
+### Graph Schema (`ai-service/app/graph/`)
+- **Nodes:** `Document`, `Clause`, `Impact`, `Persona`, `Event`
+- **Relationships:**
+  - `(Document)-[:HAS_CLAUSE]->(Clause)`
+  - `(Clause)-[:AFFECTS {weight}]->(Impact)`
+  - `(Clause)-[:COMPOUNDS_WITH {dimension, boost, explanation}]->(Clause)`
+  - `(Persona)-[:PRIORITIZES {weight}]->(Impact)`
+  - `(Event)-[:TRIGGERS]->(Clause)`
+
+### Scoring Formula (`app/graph/risk_engine.py`)
+- **Base Clause Score (`c`):** `30` (0 risk flags → `Low`), `55` (1 flag → `Medium`), or `80` (2+ flags → `High`).
+- **Dimension Score (`D`):**
+  $$D = \min\left(100,\ \frac{\sum (w \times c)}{\max(0.6 \times n,\ 1)}\right)$$
+  where `w` is the category-to-impact weight and `n` is the number of contributing clauses.
+- **Compound Boost (`D'`):** Matching `COMPOUNDS_WITH` pairs add a fixed `+15` to `+25` boost to the affected dimension (`D' = min(100, D + boost)`).
+- **Overall Score:** Persona-weighted average across impact dimensions (`0–100`).
 
 ---
 
@@ -43,7 +81,7 @@ flowchart LR
 | --- | --- |
 | **Frontend** | React 19, Vite, Tailwind CSS v4, React Router v7, Axios, Firebase SDK, `pdfjs-dist`, `mammoth`, `html2pdf.js` |
 | **Backend** | Node.js, Express 4, Mongoose (MongoDB), Firebase Admin SDK, Multer, `pdf-parse`, `mammoth`, Axios |
-| **AI Service** | Python, FastAPI, Uvicorn, Pydantic, Neo4j Python Driver, `pdfplumber`, `python-docx`, `pytesseract`, `pdf2image`, Pillow |
+| **AI Service** | Python 3.10+, FastAPI, Uvicorn, Pydantic, Neo4j Python Driver, `pdfplumber`, `python-docx`, `pytesseract`, `pdf2image`, Pillow |
 
 ---
 
@@ -51,30 +89,56 @@ flowchart LR
 
 ```text
 ClauseWise/
-├── frontend/                   # React + Vite web application
+├── frontend/                   # React + Vite web application (:5173)
 │   └── src/
-│       ├── api/                # Axios client + offline-capable API wrappers
-│       ├── components/         # KnowledgeGraph, ScenarioSimulator, NegotiationModal, AuditReportModal, ChatBox
+│       ├── api/                # Axios client + backend/offline API wrappers
+│       ├── components/         # KnowledgeGraph, ScenarioSimulator, NegotiationModal, AuditReportModal, ChatBox, RiskRadarChart
+│       ├── config/             # Firebase client configuration
 │       ├── context/            # Firebase AuthContext
-│       ├── pages/              # Landing, Dashboard, Upload, Analysis, Settings, Login, Signup
-│       └── utils/              # Client-side textExtractor, legalAnalyzer, riskColors
-├── backend/                    # Express REST API + MongoDB + Firebase Admin
+│       ├── pages/              # Landing, Login, Signup, Dashboard, Upload, Analysis, Compare, Settings
+│       ├── routes/             # ProtectedRoute guard
+│       └── utils/              # Client-side textExtractor, legalAnalyzer, riskColors, sampleContracts
+├── backend/                    # Express REST API + MongoDB + Firebase Admin (:5000)
 │   └── src/
 │       ├── config/             # MongoDB & Firebase Admin initialization
-│       ├── controllers/        # auth, document, chat controllers
+│       ├── controllers/        # authController, documentController, chatController
 │       ├── middleware/         # Firebase JWT verification & error handling
 │       ├── models/             # User, Document, ChatMessage schemas
-│       ├── routes/             # /api/auth, /api/documents
+│       ├── routes/             # /api/auth, /api/documents, /api/documents/:id/chat
 │       └── services/           # aiService client + nodeLegalParser fallback
-└── ai-service/                 # FastAPI NLP, OCR & Neo4j MCISF engine
+└── ai-service/                 # FastAPI NLP, OCR & Neo4j MCISF engine (:8000)
     ├── main.py                 # FastAPI endpoints (/health, /analyze, /flashcards, /chat, /scenario, /counter-offer, /rescore, /graph)
     └── app/
         ├── extraction/         # PDF, DOCX, and Tesseract OCR extraction
-        ├── graph/              # Neo4j client, graph_builder, risk_engine, scenario_engine
-        ├── llm/                # LLMClient abstraction + deterministic templates
-        ├── nlp/                # Clause splitter, entity extractor & MCISF rules
+        ├── graph/              # neo4j_client, graph_builder, risk_engine, scenario_engine
+        ├── llm/                # LLMClient abstraction + deterministic plain-English templates
+        ├── nlp/                # clause_extractor & MCISF rules/keywords/compound patterns
         └── services/           # analysis_service, chat_service, flashcard_service
 ```
+
+---
+
+## Evaluation Snapshot
+
+Evaluated on an initial 12-document benchmark set (rental, loan, employment, insurance, and online terms; 60 hand-labelled clauses) using the rule-based classifier and template explanations:
+
+| Metric | What It Measures | Result |
+| --- | --- | --- |
+| **Character Error Rate (CER)** | OCR accuracy across 20 scanned pages | `3.25%` |
+| **Macro-F1** | Clause classification across 11 categories | `0.883` |
+| **Chatbot Recall@1 / Recall@3** | Correct source clause ranked 1st / top 3 (11 questions) | `90.9%` / `100%` |
+| **Spearman $\rho$** | Correlation between risk-score ranking and manual labels | `0.883` |
+| **Compound-Risk Detection** | Risky clause combinations identified | `3 / 3` (`0` false alarms) |
+| **Coleman–Liau Index** | Readability grade level of plain-English explanations | `7.14` |
+
+---
+
+## Safety, Privacy & Sustainability
+
+- **Data Isolation:** Users authenticate via Firebase and can view, query, or delete only their own documents and chat histories.
+- **Deterministic & Traceable Scoring:** Every risk score comes from explicit MCISF rules and graph edges traceable back to specific clauses—never opaque black-box scoring.
+- **Scope Disclaimer:** ClauseWise is an informational document-understanding aid and does not constitute formal legal advice.
+- **Sustainable Design:** Paperless digital workflow using open-source tools (`pdfplumber`, `Tesseract`, `FastAPI`, `React`, `MongoDB`) that runs on standard laptops without a GPU. Aligned with **UN SDGs 9, 12, and 16**.
 
 ---
 
@@ -85,11 +149,9 @@ Run **all three services** (`ai-service`, `backend`, and `frontend`) in separate
 ### Prerequisites
 - **Node.js** 18+ and **npm**
 - **Python** 3.10+
-- **MongoDB** (local or MongoDB Atlas)
-- **Firebase project** (for Auth & Admin SDK credentials)
-- **Optional (for Graph & Scanned OCR):** Neo4j Aura/local instance, `tesseract-ocr`, and `poppler-utils`
-
----
+- **MongoDB** (local instance or MongoDB Atlas)
+- **Firebase project** (for Authentication & Admin SDK credentials)
+- **Optional (for Neo4j Graph & Scanned OCR):** Neo4j Aura/local instance, `tesseract-ocr`, and `poppler-utils`
 
 ### 1. AI Service (`http://localhost:8000`)
 
@@ -105,15 +167,13 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `ai-service/.env` with your Neo4j credentials (or leave `NEO4J_URI` blank to use in-memory MCISF scoring) and start the server:
+Configure `ai-service/.env` with your Neo4j credentials (or leave `NEO4J_URI` blank to use in-memory MCISF scoring) and start the server:
 
 ```bash
 uvicorn main:app --reload --port 8000
 ```
 
 Verify at `http://localhost:8000/health`.
-
----
 
 ### 2. Backend (`http://localhost:5000`)
 
@@ -138,9 +198,7 @@ npm install
 npm run dev
 ```
 
-You should see `MongoDB connected successfully` and `Server running on http://localhost:5000`. Verify live AI/Neo4j connectivity at `GET http://localhost:5000/api/health`.
-
----
+Verify live backend/AI/Neo4j status at `GET http://localhost:5000/api/health`.
 
 ### 3. Frontend (`http://localhost:5173`)
 
@@ -183,8 +241,17 @@ Open `http://localhost:5173` in your browser.
 
 ---
 
-## AI Engine Modes & Fallbacks
+## AI Engine Modes & Graceful Fallbacks
 
-1. **Python AI Service + Neo4j (Primary)**: When `USE_MOCK_AI=false` and `AI_SERVICE_URL` is reachable, contracts are processed via `ai-service` using OCR, MCISF rules, and Neo4j graph traversals (falling back to in-memory Python scoring if Neo4j is paused/unreachable).
-2. **Built-in Node Parser Fallback**: If `ai-service` is offline, the Node backend parses `.pdf`/`.docx`/text buffers via `nodeLegalParser.js` so uploads, gaps, scenarios, and counter-offers continue working.
-3. **LLM Integration**: Leave `LLM_PROVIDER=stub` for deterministic plain-English templates without an API key, or implement a provider branch inside `ai-service/app/llm/client.py`.
+1. **Python AI Service + Neo4j (Primary):** When `USE_MOCK_AI=false` and `AI_SERVICE_URL` is reachable, contracts run through `ai-service` using OCR, MCISF rules, and Neo4j graph traversals (falling back to in-memory Python scoring if Neo4j is paused or unreachable).
+2. **Built-in Node Parser Fallback:** If `ai-service` is offline, the Node backend parses `.pdf`/`.docx`/text buffers via `backend/src/services/nodeLegalParser.js` so uploads, gap detection, scenarios, and counter-offers keep working.
+3. **Client-Side Offline Fallback:** If the backend is unreachable, `frontend/src/utils/legalAnalyzer.js` extracts and scores contracts directly in the browser with `localStorage` persistence.
+4. **LLM Integration:** Keep `LLM_PROVIDER=stub` for deterministic plain-English templates without an API key, or implement a provider branch inside `ai-service/app/llm/client.py`.
+
+---
+
+## Project Team
+
+Developed as an **EDI Project** at **Vishwakarma Institute of Technology, Pune** (*Department of Computer Engineering*):
+- **Guided by:** Dr. Rahul Diwate
+- **Team Members:** Rohan Patil, Sanika Patil, Sharwari Patil, Poojith Pagadekal
